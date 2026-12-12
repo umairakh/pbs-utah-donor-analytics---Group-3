@@ -1,0 +1,3567 @@
+---
+title: "Capstone EDA"
+author: "Manish Tamang, Asmita Bhandari, Umair Akhtar"
+date: "2026-10-11"
+format: 
+  html:
+    toc: true
+    toc-depth: 3
+    toc-location: left
+    toc-title: "Contents"
+    embed-resources: true
+execute:
+  include: true
+  eval: true    
+  warning: false
+  message: false
+---
+
+# Introduction
+
+## 1.1 Business Problem Statement & EDA objective
+PBS Utah faces an annual funding gap of about $2 million and needs a better way to identify donors who may have the potential to become major donors. The Major Gifts team has limited time and cannot personally research every donor.
+
+PBS Utah already has donor information in systems such as Team Approach, UNITE, and VPPA, but this data is not being fully used to prioritize high-potential donors.
+
+## 1.2 EDA Objectives
+
+The objective of this exploratory data analysis is to examine PBS Utah's constituent, fundraising, and engagement datasets to identify patterns that may support future major-donor prediction.
+
+The analysis focuses on evaluating data quality, understanding historical giving behavior, examining demographic and engagement characteristics, and assessing opportunities for integrating information across data sources. The findings will guide future data preparation, predictive feature development, and donor-prioritization strategies.
+
+### 2.1.1 Loading Packages
+```{r}
+library(tidyverse)
+library(janitor)
+library(skimr)
+library(naniar)
+library(lubridate)
+library(scales)
+```
+
+### 2.1 Data Preparation and Setup
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = TRUE,
+  message = FALSE,
+  warning = FALSE,
+  fig.width = 10,
+  fig.height = 6,
+  fig.align = "center"
+)
+```
+
+
+```{r }
+
+# Set working directory
+setwd("C:/Users/manis/OneDrive/Desktop/College/Grad/Fall 2026/IS 6813 Capstone/Data")
+
+# Confirm working directory
+getwd()
+
+# List all files
+list.files()
+```
+
+
+# 2. Data Understanding
+## 2.2 Loading Datasets
+```{r data}
+# Load datasets
+constituents <- read_csv(
+  "constituents_w_memberships.csv",
+  col_types = cols(
+    .default = col_guess(),
+    `Address ZIP` = col_character()
+  )
+) %>% clean_names()
+
+campaign_codes <- read_csv("campaign_codes.csv") %>%
+  clean_names()
+
+unite_payments <- read_csv("unite_payments.txt") %>%
+  clean_names()
+
+legacy_payments <- read_csv(
+  "team_approach_legacy_payments.txt"
+) %>% clean_names()
+
+campaign_members <- read_tsv("campaign_members.txt") %>%
+  clean_names()
+
+passport_viewing <- read_csv("passport_viewing.txt") %>%
+  clean_names()
+
+cultivation <- read_csv("cultivation.csv") %>%
+  clean_names()
+
+officer_portfolios <- read_csv("officer_portfolios.csv") %>%
+  clean_names()
+
+soft_credits <- read_csv("soft_credits.csv") %>%
+  clean_names()
+
+```
+
+
+## 2.3 Dataset Overview
+```{r}
+datasets <- list(
+  constituents = constituents,
+  campaign_codes = campaign_codes,
+  unite_payments = unite_payments,
+  legacy_payments = legacy_payments,
+  campaign_members = campaign_members,
+  passport_viewing = passport_viewing,
+  cultivation = cultivation,
+  officer_portfolios = officer_portfolios,
+  soft_credits = soft_credits
+)
+
+# Display rows and columns for each dataset
+dataset_summary <- tibble(
+  Dataset = names(datasets),
+  Rows = map_int(datasets, nrow),
+  Columns = map_int(datasets, ncol)
+)
+
+print(dataset_summary)
+
+```
+The PBS Utah dataset consists of nine related tables covering constituent characteristics, donation history, marketing activity, viewing engagement, and fundraising operations. The constituent table contains 196,167 records, while the UNITE and legacy payment tables contain 1,722,698 and 1,202,857 records, respectively. These transaction-level datasets provide an opportunity to explore historical giving patterns and develop donor-level features for future major-donor prediction. Additional campaign and engagement datasets may help explain variation in giving behavior. Before integrating the data, the analysis will assess missing values, record uniqueness, key relationships, and potential overlap between payment systems.
+# 3. Data Quality Assessment
+## 3.1 Overall Data Quality
+```{r data quality}
+# Calculate data quality metrics for all datasets
+data_quality <- purrr::imap_dfr(
+  datasets,
+  function(df, dataset_name) {
+
+    tibble(
+      Dataset = dataset_name,
+      Rows = nrow(df),
+      Columns = ncol(df),
+
+      Missing_Values = sum(is.na(df)),
+
+      Missing_Percent = round(
+        mean(is.na(as.matrix(df))) * 100, 2
+      ),
+
+      Duplicate_Rows = sum(duplicated(df))
+    )
+  }
+)
+
+# View results
+print(data_quality)
+```
+
+
+
+
+
+## 3.2 Missing Values Analysis
+```{r}
+
+
+# Calculate missing percentage for each column
+
+missing_summary <- purrr::imap_dfr(
+  datasets,
+  function(df, dataset_name) {
+
+    tibble(
+      Dataset = dataset_name,
+      Column = names(df),
+      Missing_Count = colSums(is.na(df)),
+
+      Missing_Percent = round(
+        colMeans(is.na(df)) * 100, 2
+      )
+    )
+  }
+)
+
+# Display the 30 columns with the most missingness
+missing_summary %>%
+  arrange(desc(Missing_Percent)) %>%
+  print(n = 30)
+```
+The initial data quality assessment identified substantial differences in completeness across the nine datasets. UNITE payments, Passport viewing, and cultivation records contain no missing values or exact duplicate rows, making them promising sources for further analysis. The constituents dataset contains 27.6% missing values, largely associated with university-related information and other sparsely populated fields. The legacy payments dataset has the highest missingness rate at 48.1%, primarily because several optional or historical fields are entirely empty. These fields may not be essential for donor prediction. The campaign members dataset contains 26,469 exact duplicate rows, while soft credits contains 79. These require further investigation before deduplication. An important finding is that the existing PBS Utah major-donor classification is missing for approximately 99.7% of constituents. Therefore, its usefulness as a predictive target remains uncertain. Future analysis will investigate historical giving amounts and potential alternative definitions of major-donor status.
+
+```{r}
+
+# Missing values in constituent dataset
+
+constituent_missing <- missing_summary %>%
+  filter(Dataset == "constituents") %>%
+  arrange(desc(Missing_Percent))
+
+print(constituent_missing, n = Inf)
+
+# Visualize missing values
+ggplot(
+  constituent_missing,
+  aes(
+    x = reorder(Column, Missing_Percent),
+    y = Missing_Percent
+  )
+) +
+  geom_col(fill = "steelblue") +
+  coord_flip() +
+  labs(
+    title = "Missing Values in Constituent Dataset",
+    x = "Variables",
+    y = "Missing Values (%)"
+  ) +
+  theme_minimal()
+
+```
+
+## 3.3 Major Donor Classification Assessment
+```{r}
+
+# Distribution of major-donor classifications
+
+constituents %>%
+  count(
+    major_donor_class_pbs_utah,
+    name = "Count"
+  ) %>%
+  mutate(
+    Percentage = round(
+      Count / sum(Count) * 100, 2
+    )
+  ) %>%
+  arrange(desc(Count))
+
+
+```
+The major-donor classification is missing for 195,608 constituents (99.72%). Only 559 constituents (0.28%) have a recorded classification, consisting of 430 Former, 66 Director, and 63 Broadcaster classifications. The high level of missingness limits the usefulness of this variable for predictive modeling. Additionally, the business meaning of these categories must be clarified before using them to define major-donor status.
+## 3.4 Duplicate Campaign Records
+```{r}
+# Find exact duplicate campaign records
+
+campaign_duplicates <- campaign_members %>%
+  count(across(everything()), name = "Occurrences") %>%
+  filter(Occurrences > 1) %>%
+  arrange(desc(Occurrences))
+
+# Number of duplicated row patterns
+nrow(campaign_duplicates)
+
+# Inspect first 10 duplicate patterns
+print(campaign_duplicates, n = 10)
+
+# Check campaign participation per constituent
+campaign_members %>%
+  summarise(
+    Unique_Constituents = n_distinct(
+      constituent_id
+    ),
+    Unique_Campaigns = n_distinct(
+      marketing_code
+    ),
+    Total_Records = n()
+  )
+
+
+
+```
+The campaign members dataset contains 1,048,575 records covering 67,530 unique constituents and 17,197 unique campaigns. The analysis identified 23,971 distinct duplicated record patterns, resulting in 26,469 excess duplicate rows. These duplicates require further investigation because they may inflate campaign participation counts and affect the accuracy of campaign engagement metrics.
+
+## 3.5 Constituent Identifier Validation
+```{r}
+
+constituents %>%
+  summarise(
+    Total_Records = n(),
+    Unique_IDs = n_distinct(
+      constituent_id,
+      na.rm = TRUE
+    ),
+    Missing_IDs = sum(
+      is.na(constituent_id)
+    ),
+    Duplicate_IDs = sum(
+      duplicated(constituent_id)
+    )
+  )
+
+```
+The missing-value analysis revealed that three university-related variables contain 100% missing values. Major-donor classification is missing for 99.72% of constituents, while spouse and marital-status information are missing for approximately 91.2%. Address city is missing for 26.2% of records. In contrast, most core constituent attributes, including age, gender, constituent type, and giving-related variables, are nearly complete. These results suggest that the dataset remains useful for donor profiling, although several incomplete variables require further investigation or exclusion from predictive modeling.
+# 4. Constituent Exploratory Analysis
+
+## 4.1 Age Distribution
+```{r Calculate Descriptive Statistics}
+# Descriptive statistics for age
+
+age_summary <- constituents %>%
+  summarise(
+    Total_Constituents = n(),
+    Missing_Age = sum(is.na(age)),
+    Mean_Age = round(mean(age, na.rm = TRUE), 2),
+    Median_Age = median(age, na.rm = TRUE),
+    Min_Age = min(age, na.rm = TRUE),
+    Max_Age = max(age, na.rm = TRUE),
+    SD_Age = round(sd(age, na.rm = TRUE), 2),
+    Q1 = quantile(age, 0.25, na.rm = TRUE),
+    Q3 = quantile(age, 0.75, na.rm = TRUE)
+  )
+
+print(age_summary)
+
+```
+
+### 4.1.2 Age Distribution Visualization
+
+```{r}
+
+# Histogram of constituent age
+
+ggplot(
+  constituents,
+  aes(x = age)
+) +
+  geom_histogram(
+    binwidth = 5,
+    fill = "steelblue",
+    color = "white",
+    boundary = 0,
+    na.rm = TRUE
+  ) +
+  labs(
+    title = "Age Distribution of PBS Utah Constituents",
+    subtitle = "Distribution of recorded constituent ages",
+    x = "Age",
+    y = "Number of Constituents"
+  ) +
+  theme_minimal(base_size = 12)
+
+
+```
+
+### 4.1.3 Age Group Analysis
+```{r age category}
+constituents <- constituents %>%
+  mutate(
+    age_group = case_when(
+      age < 35 ~ "Under 35",
+      age >= 35 & age < 45 ~ "35-44",
+      age >= 45 & age < 55 ~ "45-54",
+      age >= 55 & age < 65 ~ "55-64",
+      age >= 65 & age < 75 ~ "65-74",
+      age >= 75 & age < 85 ~ "75-84",
+      age >= 85 ~ "85+",
+      TRUE ~ "Unknown"
+    ),
+
+    age_group = factor(
+      age_group,
+      levels = c(
+        "Under 35",
+        "35-44",
+        "45-54",
+        "55-64",
+        "65-74",
+        "75-84",
+        "85+",
+        "Unknown"
+      )
+    )
+  )
+
+# Summarize age groups
+
+age_group_summary <- constituents %>%
+  count(age_group, name = "Count") %>%
+  mutate(
+    Percentage = round(
+      Count / sum(Count) * 100, 2
+    )
+  )
+
+print(age_group_summary)
+```
+
+
+
+
+
+### 4.1.4 Age Group Visualization
+```{r age group distribution}
+ggplot(
+  age_group_summary,
+  aes(
+    x = age_group,
+    y = Percentage
+  )
+) +
+  geom_col(
+    fill = "steelblue",
+    width = 0.7
+  ) +
+  geom_text(
+    aes(label = paste0(Percentage, "%")),
+    vjust = -0.4,
+    size = 3.5
+  ) +
+  labs(
+    title = "PBS Utah Constituents by Age Group",
+    x = "Age Group",
+    y = "Percentage of Constituents"
+  ) +
+  scale_y_continuous(
+    limits = c(
+      0,
+      max(age_group_summary$Percentage) * 1.15
+    )
+  ) +
+  theme_minimal(base_size = 12)
+
+
+```
+
+The age distribution analysis of 196,167 PBS Utah constituents reveals a population that is predominantly older. The average age is 65.31 years, while the median age is 68 years. Ages range from 25 to 95 years, with a standard deviation of approximately 19.24 years. Only two records have missing age information, indicating that age is a nearly complete variable suitable for further analysis.
+
+The age-group distribution shows that approximately 55.42% of constituents are aged 65 or older. The largest age group is 85 and above (19.22%), followed by ages 75–84 (18.92%) and 65–74 (17.27%). In comparison, constituents under age 45 represent approximately 18.09% of the total population.
+
+These findings indicate that PBS Utah's constituent database contains a substantial older population. From a fundraising perspective, age may be useful for understanding differences in giving patterns and developing donor segments. However, the age distribution alone does not establish whether older constituents are more likely to become major donors.
+
+For the major-donor prediction project, age should be considered a potential explanatory variable and examined alongside historical donation amounts, donation frequency, donor tenure, and membership status. Further analysis is necessary to determine whether age contributes meaningful predictive information beyond existing giving behavior.
+
+
+## 4.2 Gender Distribution
+
+
+```{r}
+gender_summary <- constituents %>%
+  mutate(
+    gender = replace_na(gender, "Missing")
+  ) %>%
+  count(gender, name = "Count") %>%
+  mutate(
+    Percentage = round(
+      Count / sum(Count) * 100, 2
+    )
+  ) %>%
+  arrange(desc(Count))
+
+print(gender_summary)
+
+```
+
+### Gender Distribution Visualization
+```{r Gender Distribution Bar Chart}
+ggplot(
+  gender_summary,
+  aes(
+    x = reorder(gender, Count),
+    y = Percentage
+  )
+) +
+  geom_col(
+    fill = "steelblue",
+    width = 0.65
+  ) +
+  geom_text(
+    aes(label = paste0(Percentage, "%")),
+    hjust = -0.2,
+    size = 4
+  ) +
+  coord_flip() +
+  scale_y_continuous(
+    limits = c(0, 50)
+  ) +
+  labs(
+    title = "Gender Distribution of PBS Utah Constituents",
+    x = "Gender",
+    y = "Percentage of Constituents"
+  ) +
+  theme_minimal(base_size = 12)
+
+
+```
+
+
+The gender distribution analysis shows that female constituents represent the largest recorded group, accounting for 84,825 records (43.24%), followed by male constituents with 70,220 records (35.80%). Additionally, 41,120 constituents (20.96%) are classified as Unknown, while only two records contain missing gender values.Although the dataset has very few missing gender values, the substantial Unknown category limits the completeness of demographic information. This distinction is important because Unknown represents an existing category rather than a missing value. For PBS Utah's major-donor prediction project, gender may be examined as a potential explanatory variable alongside donation history, membership status, and engagement. However, these descriptive findings do not establish a relationship between gender and major giving. Further analysis is required to evaluate its predictive usefulness and potential fairness implications.
+
+## 4.3 Constituent Type Distribution
+
+### 4.3.1 Constituent Type Analysis
+```{r}
+# Count constituents by type
+constituent_type_summary <- constituents %>%
+  count(constituent_type, name = "Count") %>%
+  mutate(
+    Percentage = round(
+      Count / sum(Count) * 100, 2
+    )
+  ) %>%
+  arrange(desc(Count))
+
+# Display complete summary
+print(constituent_type_summary, n = Inf)
+
+```
+
+### Visualize Constituent Types
+```{r}
+ggplot(
+  constituent_type_summary,
+  aes(
+    x = reorder(constituent_type, Count),
+    y = Count
+  )
+) +
+  geom_col(
+    fill = "steelblue",
+    width = 0.7
+  ) +
+  coord_flip() +
+  scale_y_continuous(
+    labels = scales::comma
+  ) +
+  labs(
+    title = "Distribution of PBS Utah Constituent Types",
+    subtitle = "Number of constituents by classification",
+    x = "Constituent Type",
+    y = "Number of Constituents"
+  ) +
+  theme_minimal(base_size = 12)
+
+```
+
+### Compare Primary Constituent Classification
+```{r}
+# Compare constituent type and primary constituent type
+
+type_comparison <- constituents %>%
+  summarise(
+    Total_Records = n(),
+    Matching_Types = sum(
+      constituent_type == primary_constituent_type,
+      na.rm = TRUE
+    ),
+    Different_Types = sum(
+      constituent_type != primary_constituent_type,
+      na.rm = TRUE
+    ),
+    Missing_Comparisons = sum(
+      is.na(constituent_type) |
+      is.na(primary_constituent_type)
+    )
+  )
+
+print(type_comparison)
+
+# Examine differing records, if any
+constituents %>%
+  filter(
+    constituent_type != primary_constituent_type
+  ) %>%
+  count(
+    constituent_type,
+    primary_constituent_type,
+    sort = TRUE
+  ) %>%
+  print(n = 20)
+
+
+```
+
+The constituent type analysis reveals that PBS Utah's database is primarily composed of individuals classified as Friends and Donors. Friends represent the largest group, with 103,460 constituents (52.74%), followed by Donors with 64,514 constituents (32.89%). Alumni with degrees account for 19,073 records (9.72%), while alumni without degrees and Parents represent smaller portions of the population. Together, Friends and Donors account for approximately 85.63% of all constituents, indicating that these two classifications dominate the database. From a fundraising perspective, the large Friends category is particularly relevant because it represents a substantial segment for further investigation. However, constituent classifications alone do not establish actual donation behavior, and individuals classified as Friends should not automatically be considered non-donors. For PBS Utah's major-donor prediction project, constituent type may provide useful contextual information when combined with donation frequency, historical giving amounts, membership status, and engagement behavior. Further analysis will determine whether giving patterns differ across classifications and whether constituent type contributes meaningful predictive information.
+
+
+## 4.4 Geographic Distribution before the existing heading
+```{r }
+# Check unique state values
+sort(unique(constituents$address_state))
+
+# Calculate constituent counts by state
+state_summary <- constituents %>%
+  count(address_state, name = "Count") %>%
+  mutate(
+    Percentage = round(
+      Count / sum(Count) * 100, 2
+    )
+  ) %>%
+  arrange(desc(Count))
+
+# Display all states
+print(state_summary, n = Inf)
+
+
+```
+
+### 4.4.2 Top 10 States
+
+```{r}
+top_10_states <- state_summary %>%
+  slice_max(
+    order_by = Count,
+    n = 10,
+    with_ties = FALSE
+  )
+
+print(top_10_states)
+
+# Visualize top 10 states
+ggplot(
+  top_10_states,
+  aes(
+    x = reorder(address_state, Count),
+    y = Count
+  )
+) +
+  geom_col(
+    fill = "steelblue",
+    width = 0.7
+  ) +
+  geom_text(
+    aes(label = scales::comma(Count)),
+    hjust = -0.15,
+    size = 3.5
+  ) +
+  coord_flip() +
+  scale_y_continuous(
+    labels = scales::comma,
+    expand = expansion(mult = c(0, 0.15))
+  ) +
+  labs(
+    title = "Top 10 States by Number of PBS Utah Constituents",
+    subtitle = "Geographic distribution of constituent records",
+    x = "State",
+    y = "Number of Constituents"
+  ) +
+  theme_minimal(base_size = 12)
+
+
+```
+
+```{r}
+# Create geographic categories
+constituents <- constituents %>%
+  mutate(
+    location_group = case_when(
+      address_state == "UT" ~ "Utah",
+      is.na(address_state) ~ "Unknown",
+      TRUE ~ "Other States"
+    )
+  )
+
+# Create summary table
+location_summary <- constituents %>%
+  count(location_group, name = "Count") %>%
+  mutate(
+    Percentage = round(
+      Count / sum(Count) * 100, 2
+    )
+  )
+
+print(location_summary)
+
+# Create visualization
+ggplot(
+  location_summary,
+  aes(
+    x = location_group,
+    y = Percentage
+  )
+) +
+  geom_col(
+    fill = "steelblue",
+    width = 0.6
+  ) +
+  geom_text(
+    aes(label = paste0(Percentage, "%")),
+    vjust = -0.5,
+    size = 4
+  ) +
+  scale_y_continuous(
+    limits = c(
+      0,
+      max(location_summary$Percentage) * 1.15
+    )
+  ) +
+  labs(
+    title = "PBS Utah Constituents: Utah vs. Other States",
+    x = "Geographic Location",
+    y = "Percentage of Constituents"
+  ) +
+  theme_minimal(base_size = 12)
+
+
+
+```
+
+The geographic distribution analysis examines the location of PBS Utah's 196,167 constituents using their recorded state information. The data quality assessment confirmed that the state variable contains no missing values, making it suitable for an initial geographic analysis.
+
+The analysis compares constituent populations across states and distinguishes Utah residents from constituents located elsewhere. This provides information about the geographic reach of PBS Utah's constituent database and establishes a foundation for examining potential differences in donor behavior across regions.
+
+For the major-donor prediction project, geographic location may be considered a potential explanatory variable. However, geographic concentration alone does not establish greater donation capacity or major-giving potential. Further analysis will compare geographic segments with historical donation amounts, giving frequency, and other relevant fundraising indicators.
+
+
+## 4.5 Annual Giving Group Analysis
+
+### 4.5.1 Annual Giving Group Distribution
+```{r Frequency Analysis}
+annual_giving_summary <- constituents %>%
+  mutate(
+    annual_giving_group = replace_na(
+      annual_giving_group, "Missing"
+    )
+  ) %>%
+  count(annual_giving_group, name = "Count") %>%
+  mutate(
+    Percentage = round(
+      Count / sum(Count) * 100, 2
+    )
+  ) %>%
+  arrange(desc(Count))
+
+print(annual_giving_summary, n = Inf)
+
+```
+
+### 4.5.2 Annual Giving Group Visualization
+```{r Bar Chart}
+ggplot(
+  annual_giving_summary,
+  aes(
+    x = reorder(annual_giving_group, Count),
+    y = Percentage
+  )
+) +
+  geom_col(
+    fill = "steelblue",
+    width = 0.7
+  ) +
+  geom_text(
+    aes(label = paste0(Percentage, "%")),
+    hjust = -0.15,
+    size = 3.5
+  ) +
+  coord_flip() +
+  scale_y_continuous(
+    expand = expansion(mult = c(0, 0.15))
+  ) +
+  labs(
+    title = "Distribution of Annual Giving Groups",
+    subtitle = "PBS Utah Constituent Classification",
+    x = "Annual Giving Group",
+    y = "Percentage of Constituents"
+  ) +
+  theme_minimal(base_size = 12)
+
+
+```
+
+### 4.5.3 Annual Giving Groups and Constituent Types
+```{r Cross-tabulation}
+giving_by_type <- constituents %>%
+  mutate(
+    annual_giving_group = replace_na(
+      annual_giving_group, "Missing"
+    )
+  ) %>%
+  count(
+    constituent_type,
+    annual_giving_group,
+    name = "Count"
+  ) %>%
+  group_by(constituent_type) %>%
+  mutate(
+    Percentage = round(
+      Count / sum(Count) * 100, 2
+    )
+  ) %>%
+  ungroup()
+
+print(giving_by_type, n = Inf)
+
+```
+
+```{r Stacked bar chart}
+# Annual Giving Group Comparison
+
+# Focus on the five largest constituent types
+top_types <- constituents %>%
+  count(constituent_type, sort = TRUE) %>%
+  slice_head(n = 5) %>%
+  pull(constituent_type)
+
+giving_by_type %>%
+  filter(constituent_type %in% top_types) %>%
+  ggplot(
+    aes(
+      x = constituent_type,
+      y = Count,
+      fill = annual_giving_group
+    )
+  ) +
+  geom_col(position = "fill") +
+  scale_y_continuous(
+    labels = scales::percent
+  ) +
+  labs(
+    title = "Annual Giving Groups by Constituent Type",
+    subtitle = "Comparison of the Five Largest Constituent Types",
+    x = "Constituent Type",
+    y = "Percentage Within Constituent Type",
+    fill = "Annual Giving Group"
+  ) +
+  theme_minimal(base_size = 12) +
+  theme(
+    axis.text.x = element_text(
+      angle = 25,
+      hjust = 1
+    )
+  )
+
+```
+
+
+The annual giving group analysis examines how PBS Utah constituents are categorized according to the annual giving classification available in the constituent dataset. The variable is nearly complete, with only two missing observations among 196,167 constituent records. The analysis evaluates the distribution of giving groups and compares these classifications across constituent types. This provides an initial understanding of how giving-related categories vary within the constituent population. For the major-donor prediction project, annual giving group may provide useful information about historical donor status. However, the meaning of each category requires confirmation, and its relationship to actual donation transactions must be examined before the variable is used in predictive modeling. Particular attention will be given to whether the classification reflects information available before the future giving outcome being predicted.
+
+## 4.6 Sustainer Membership Analysis
+
+### 4.6.1 Sustainer Status Distribution
+```{r sustainer}
+
+sustainer_summary <- constituents %>%
+  mutate(
+    sustainer_status = case_when(
+      sustainer_pbs_utah == TRUE ~ "Sustainer",
+      sustainer_pbs_utah == FALSE ~ "Non-Sustainer",
+      TRUE ~ "Missing"
+    )
+  ) %>%
+  count(sustainer_status, name = "Count") %>%
+  mutate(
+    Percentage = round(
+      Count / sum(Count) * 100, 2
+    )
+  ) %>%
+  arrange(desc(Count))
+
+print(sustainer_summary)
+
+
+```
+
+
+### 4.6.2 Sustainer Status Visualization
+```{r }
+ggplot(
+  sustainer_summary,
+  aes(
+    x = reorder(sustainer_status, Count),
+    y = Percentage
+  )
+) +
+  geom_col(
+    fill = "steelblue",
+    width = 0.6
+  ) +
+  geom_text(
+    aes(label = paste0(Percentage, "%")),
+    hjust = -0.2,
+    size = 4
+  ) +
+  coord_flip() +
+  scale_y_continuous(
+    expand = expansion(mult = c(0, 0.15))
+  ) +
+  labs(
+    title = "Sustainer Membership Distribution",
+    subtitle = "PBS Utah Constituent Records",
+    x = "Sustainer Status",
+    y = "Percentage of Constituents"
+  ) +
+  theme_minimal(base_size = 12)
+
+```
+
+### 4.6.3 Sustainer Status by Constituent Type
+```{r}
+sustainer_by_type <- constituents %>%
+  mutate(
+    sustainer_status = case_when(
+      sustainer_pbs_utah == TRUE ~ "Sustainer",
+      sustainer_pbs_utah == FALSE ~ "Non-Sustainer",
+      TRUE ~ "Missing"
+    )
+  ) %>%
+  count(
+    constituent_type,
+    sustainer_status,
+    name = "Count"
+  ) %>%
+  group_by(constituent_type) %>%
+  mutate(
+    Percentage = round(
+      Count / sum(Count) * 100, 2
+    )
+  ) %>%
+  ungroup()
+
+print(sustainer_by_type, n = Inf)
+
+```
+
+
+```{r Constituent type comparison chart}
+
+# Reuse the top_types variable from Section 4.5
+
+sustainer_by_type %>%
+  filter(constituent_type %in% top_types) %>%
+  ggplot(
+    aes(
+      x = constituent_type,
+      y = Count,
+      fill = sustainer_status
+    )
+  ) +
+  geom_col(position = "fill") +
+  scale_y_continuous(
+    labels = scales::percent
+  ) +
+  labs(
+    title = "Sustainer Status by Constituent Type",
+    subtitle = "Five Largest Constituent Types",
+    x = "Constituent Type",
+    y = "Percentage Within Constituent Type",
+    fill = "Sustainer Status"
+  ) +
+  theme_minimal(base_size = 12) +
+  theme(
+    axis.text.x = element_text(
+      angle = 25,
+      hjust = 1
+    )
+  )
+
+
+
+
+
+```
+
+### 4.6.4 Sustainer Status by Annual Giving Group
+```{r}
+# Sustainer Status by Annual Giving Group
+
+
+sustainer_by_giving <- constituents %>%
+  mutate(
+    annual_giving_group = replace_na(
+      annual_giving_group, "Missing"
+    ),
+    sustainer_status = case_when(
+      sustainer_pbs_utah == TRUE ~ "Sustainer",
+      sustainer_pbs_utah == FALSE ~ "Non-Sustainer",
+      TRUE ~ "Missing"
+    )
+  ) %>%
+  count(
+    annual_giving_group,
+    sustainer_status,
+    name = "Count"
+  ) %>%
+  group_by(annual_giving_group) %>%
+  mutate(
+    Percentage = round(
+      Count / sum(Count) * 100, 2
+    )
+  ) %>%
+  ungroup()
+
+print(sustainer_by_giving, n = Inf)
+
+
+```
+
+```{r Sustainer Percentage}
+# Sustainer Rate by Annual Giving Group
+
+sustainer_rates <- constituents %>%
+  filter(
+    !is.na(annual_giving_group),
+    !is.na(sustainer_pbs_utah)
+  ) %>%
+  group_by(annual_giving_group) %>%
+  summarise(
+    Total_Constituents = n(),
+    Sustainers = sum(sustainer_pbs_utah),
+    Sustainer_Rate = round(
+      mean(sustainer_pbs_utah) * 100, 2
+    ),
+    .groups = "drop"
+  )
+
+print(sustainer_rates)
+
+ggplot(
+  sustainer_rates,
+  aes(
+    x = reorder(
+      annual_giving_group,
+      Sustainer_Rate
+    ),
+    y = Sustainer_Rate
+  )
+) +
+  geom_col(
+    fill = "steelblue",
+    width = 0.7
+  ) +
+  geom_text(
+    aes(
+      label = paste0(Sustainer_Rate, "%")
+    ),
+    hjust = -0.2,
+    size = 3.5
+  ) +
+  coord_flip() +
+  scale_y_continuous(
+    expand = expansion(mult = c(0, 0.15))
+  ) +
+  labs(
+    title = "Sustainer Rate by Annual Giving Group",
+    subtitle = "Percentage of Sustainers Within Each Group",
+    x = "Annual Giving Group",
+    y = "Sustainer Rate (%)"
+  ) +
+  theme_minimal(base_size = 12)
+
+
+
+```
+
+The sustainer membership analysis reveals that 27,308 constituents (13.92%) are classified as sustainers, while 168,857 (86.08%) are classified as non-sustainers. Only two records contain missing sustainer information, indicating that this variable is nearly complete. Sustainer membership varies across constituent classifications. Donors have a sustainer rate of 26.6%, compared with 17.2% for Alumni (Degree), 18.5% for Parents, and 5.31% for Friends. These differences indicate that recorded sustainer status is more prevalent among some constituent groups than others. The analysis also identifies a strong association between sustainer status and annual giving group. PD has the highest sustainer rate at 71.8%, followed by LD at 67.6%, SL at 58.3%, and CD at 31.0%. Notably, all 157,815 constituents classified as ND are recorded as non-sustainers. These findings suggest that sustainer status and annual giving classification may capture related aspects of donor behavior. However, the underlying definitions of the annual giving codes remain unverified, and the observed associations do not demonstrate that sustaining supporters are more likely to become major donors. For PBS Utah's major-donor prediction project, sustainer status may provide useful information about existing supporter relationships. The next stage should validate this variable against historical payment frequency, donation amounts, and donor retention. It will also be important to determine whether sustainer status provides predictive information beyond variables derived directly from donation transactions.
+
+
+## 4.7 Historical Fundraising Attributes
+
+### 4.7.1 Lifetime Fundraising Distribution
+```{r Descriptive statistics}
+lifetime_summary <- constituents %>%
+  summarise(
+    Total_Constituents = n(),
+
+    Missing_Values = sum(
+      is.na(lifetime_uof_u_fundraising)
+    ),
+
+    Zero_Amount = sum(
+      lifetime_uof_u_fundraising == 0,
+      na.rm = TRUE
+    ),
+
+    Negative_Amount = sum(
+      lifetime_uof_u_fundraising < 0,
+      na.rm = TRUE
+    ),
+
+    Mean = round(
+      mean(lifetime_uof_u_fundraising, na.rm = TRUE), 2
+    ),
+
+    Median = median(
+      lifetime_uof_u_fundraising,
+      na.rm = TRUE
+    ),
+
+    Min = min(
+      lifetime_uof_u_fundraising,
+      na.rm = TRUE
+    ),
+
+    Max = max(
+      lifetime_uof_u_fundraising,
+      na.rm = TRUE
+    ),
+
+    Q1 = quantile(
+      lifetime_uof_u_fundraising,
+      0.25,
+      na.rm = TRUE
+    ),
+
+    Q3 = quantile(
+      lifetime_uof_u_fundraising,
+      0.75,
+      na.rm = TRUE
+    ),
+
+    P90 = quantile(
+      lifetime_uof_u_fundraising,
+      0.90,
+      na.rm = TRUE
+    ),
+
+    P95 = quantile(
+      lifetime_uof_u_fundraising,
+      0.95,
+      na.rm = TRUE
+    ),
+
+    P99 = quantile(
+      lifetime_uof_u_fundraising,
+      0.99,
+      na.rm = TRUE
+    )
+  )
+
+print(lifetime_summary, width = Inf)
+
+
+```
+
+```{r }
+constituents %>%
+  filter(
+    !is.na(lifetime_uof_u_fundraising),
+    lifetime_uof_u_fundraising > 0
+  ) %>%
+  ggplot(
+    aes(x = lifetime_uof_u_fundraising)
+  ) +
+  geom_histogram(
+    bins = 40,
+    fill = "steelblue",
+    color = "white"
+  ) +
+  scale_x_log10(
+    labels = scales::dollar
+  ) +
+  labs(
+    title = "Distribution of Positive Lifetime UofU Fundraising",
+    subtitle = "Logarithmic scale; zero and negative amounts excluded",
+    x = "Lifetime Fundraising Amount (Log Scale)",
+    y = "Number of Constituents"
+  ) +
+  theme_minimal(base_size = 12)
+
+```
+
+### 4.7.2 Previous Fiscal Year Giving
+```{r }
+previous_fy_summary <- constituents %>%
+  summarise(
+    Total_Constituents = n(),
+
+    Missing_Values = sum(
+      is.na(previous_fy_uof_u_cash)
+    ),
+
+    Zero_Giving = sum(
+      previous_fy_uof_u_cash == 0,
+      na.rm = TRUE
+    ),
+
+    Positive_Giving = sum(
+      previous_fy_uof_u_cash > 0,
+      na.rm = TRUE
+    ),
+
+    Negative_Giving = sum(
+      previous_fy_uof_u_cash < 0,
+      na.rm = TRUE
+    ),
+
+    Mean = round(
+      mean(previous_fy_uof_u_cash, na.rm = TRUE), 2
+    ),
+
+    Median = median(
+      previous_fy_uof_u_cash,
+      na.rm = TRUE
+    ),
+
+    Max = max(
+      previous_fy_uof_u_cash,
+      na.rm = TRUE
+    ),
+
+    P95 = quantile(
+      previous_fy_uof_u_cash,
+      0.95,
+      na.rm = TRUE
+    ),
+
+    P99 = quantile(
+      previous_fy_uof_u_cash,
+      0.99,
+      na.rm = TRUE
+    )
+  )
+
+print(previous_fy_summary, width = Inf)
+
+
+```
+
+```{r }
+# Previous Fiscal Year Giving Visualization
+constituents %>%
+  filter(
+    !is.na(previous_fy_uof_u_cash),
+    previous_fy_uof_u_cash > 0
+  ) %>%
+  ggplot(
+    aes(x = previous_fy_uof_u_cash)
+  ) +
+  geom_histogram(
+    bins = 40,
+    fill = "steelblue",
+    color = "white"
+  ) +
+  scale_x_log10(
+    labels = scales::dollar
+  ) +
+  labs(
+    title = "Distribution of Positive Previous FY UofU Cash Giving",
+    subtitle = "Logarithmic scale; zero and negative amounts excluded",
+    x = "Previous FY Cash Giving (Log Scale)",
+    y = "Number of Constituents"
+  ) +
+  theme_minimal(base_size = 12)
+
+```
+
+### 4.7.3 Prospect Committed Giving
+```{r }
+prospect_summary <- constituents %>%
+  summarise(
+    Total_Constituents = n(),
+
+    Missing_Values = sum(
+      is.na(prospect_committed_giving_amount_uof_u)
+    ),
+
+    Zero_Amount = sum(
+      prospect_committed_giving_amount_uof_u == 0,
+      na.rm = TRUE
+    ),
+
+    Positive_Amount = sum(
+      prospect_committed_giving_amount_uof_u > 0,
+      na.rm = TRUE
+    ),
+
+    Negative_Amount = sum(
+      prospect_committed_giving_amount_uof_u < 0,
+      na.rm = TRUE
+    ),
+
+    Mean = round(
+      mean(
+        prospect_committed_giving_amount_uof_u,
+        na.rm = TRUE
+      ), 2
+    ),
+
+    Median = median(
+      prospect_committed_giving_amount_uof_u,
+      na.rm = TRUE
+    ),
+
+    Max = max(
+      prospect_committed_giving_amount_uof_u,
+      na.rm = TRUE
+    )
+  )
+
+print(prospect_summary, width = Inf)
+
+```
+
+### 4.7.4 Legacy Giving Indicators
+```{r }
+# UofU legacy gift indicator
+uofu_legacy_summary <- constituents %>%
+  count(
+    has_uof_u_legacy_gift,
+    name = "Count"
+  ) %>%
+  mutate(
+    Percentage = round(
+      Count / sum(Count) * 100, 2
+    )
+  )
+
+print(uofu_legacy_summary)
+
+# PBS Utah Legacy Circle membership
+pbs_legacy_summary <- constituents %>%
+  count(
+    legacy_circle_member_pbs_utah,
+    name = "Count"
+  ) %>%
+  mutate(
+    Percentage = round(
+      Count / sum(Count) * 100, 2
+    )
+  )
+
+print(pbs_legacy_summary)
+
+# Compare the two indicators
+legacy_comparison <- constituents %>%
+  count(
+    has_uof_u_legacy_gift,
+    legacy_circle_member_pbs_utah,
+    name = "Count"
+  )
+
+print(legacy_comparison, n = Inf)
+
+
+
+```
+
+### 4.7.5 Fundraising by Constituent Type
+```{r }
+fundraising_by_type <- constituents %>%
+  group_by(constituent_type) %>%
+  summarise(
+    Total_Constituents = n(),
+
+    Positive_Fundraising = sum(
+      lifetime_uof_u_fundraising > 0,
+      na.rm = TRUE
+    ),
+
+    Positive_Rate = round(
+      mean(
+        lifetime_uof_u_fundraising > 0,
+        na.rm = TRUE
+      ) * 100, 2
+    ),
+
+    Average_Lifetime_Fundraising = round(
+      mean(
+        lifetime_uof_u_fundraising,
+        na.rm = TRUE
+      ), 2
+    ),
+
+    Median_Lifetime_Fundraising = median(
+      lifetime_uof_u_fundraising,
+      na.rm = TRUE
+    ),
+
+    Total_Lifetime_Fundraising = sum(
+      lifetime_uof_u_fundraising,
+      na.rm = TRUE
+    ),
+
+    .groups = "drop"
+  ) %>%
+  arrange(desc(Total_Lifetime_Fundraising))
+
+print(fundraising_by_type, n = Inf, width = Inf)
+
+
+```
+
+The historical fundraising analysis reveals substantial variation in recorded giving across PBS Utah's constituent database. Lifetime UofU fundraising has a median of $250 and a mean of approximately $464, with a maximum of $105,125. The distribution is positively skewed, indicating that relatively few constituents have substantially higher recorded fundraising amounts. Additionally, 51,495 constituents (26.3%) have zero recorded lifetime fundraising. Previous fiscal year UofU cash giving is considerably more concentrated at zero, with 163,193 constituents (83.2%) recording no cash giving during the reference period. The median is $0, the mean is approximately $25.70, and the maximum is $3,500. These findings suggest that lifetime and recent giving measures capture different aspects of constituent financial engagement. Prospect committed giving is positive for 27,308 constituents (13.9%), while the remaining records are predominantly zero. Interestingly, this count matches the number of constituents classified as sustainers, indicating a potential relationship between the variables that requires further validation. Both legacy-related indicators contain no positive observations, making them unsuitable for distinguishing constituents within the current dataset. Fundraising patterns also vary across constituent classifications. Donors have a positive lifetime fundraising rate of 95.0%, compared with 57.6% among Friends. Although Friends account for the largest aggregate lifetime fundraising amount, approximately $45.3 million, this reflects their substantially larger constituent population.For PBS Utah's major-donor prediction project, these findings suggest that historical giving amounts, recent giving activity, and constituent classification may provide useful information for donor segmentation. However, because the financial attributes specifically reference UofU fundraising, they should not automatically be interpreted as PBS Utah-specific donations. Their definitions and reference dates must be validated before being incorporated into predictive modeling.
+# 5. Donation History Analysis
+## 5.1 UNITE Payment Analysis
+
+```{r unite payment analysis}
+
+# Overall transaction summary
+
+unite_summary <- unite_payments %>%
+  summarise(
+    Total_Records = n(),
+    Unique_Donors = n_distinct(donor_id, na.rm = TRUE),
+    Unique_Payment_IDs = n_distinct(payment_id, na.rm = TRUE),
+    Missing_Donor_IDs = sum(is.na(donor_id)),
+    Missing_Payment_IDs = sum(is.na(payment_id)),
+    Duplicate_Payment_IDs = sum(duplicated(payment_id)),
+    Zero_Payments = sum(payment_amount == 0, na.rm = TRUE),
+    Negative_Payments = sum(payment_amount < 0, na.rm = TRUE),
+    Positive_Payments = sum(payment_amount > 0, na.rm = TRUE),
+    Total_Payment_Amount = sum(payment_amount, na.rm = TRUE),
+    Mean_Payment = round(mean(payment_amount, na.rm = TRUE), 2),
+    Median_Payment = median(payment_amount, na.rm = TRUE),
+    Maximum_Payment = max(payment_amount, na.rm = TRUE),
+    P95 = quantile(payment_amount, 0.95, na.rm = TRUE),
+    P99 = quantile(payment_amount, 0.99, na.rm = TRUE),
+    Earliest_Date = min(credit_date, na.rm = TRUE),
+    Latest_Date = max(credit_date, na.rm = TRUE)
+  )
+
+cat("\n--- UNITE PAYMENT SUMMARY ---\n")
+print(unite_summary, width = Inf)
+
+
+# Payment status and gift type
+
+cat("\n--- PAYMENT STATUS ---\n")
+print(
+  unite_payments %>%
+    count(pledge_gift_status, sort = TRUE),
+  n = Inf
+)
+
+cat("\n--- GIFT TYPES ---\n")
+print(
+  unite_payments %>%
+    count(gift_type, sort = TRUE),
+  n = Inf
+)
+
+cat("\n--- PAYMENT FREQUENCY ---\n")
+print(
+  unite_payments %>%
+    count(payment_frequency, sort = TRUE),
+  n = Inf
+)
+
+
+# Payment trends by year
+# credit_date was read as a Date in the initial import
+
+unite_yearly <- unite_payments %>%
+  mutate(Year = lubridate::year(credit_date)) %>%
+  group_by(Year) %>%
+  summarise(
+    Transactions = n(),
+    Unique_Donors = n_distinct(donor_id),
+    Total_Amount = sum(payment_amount, na.rm = TRUE),
+    Average_Payment = mean(payment_amount, na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  arrange(Year)
+
+cat("\n--- YEARLY PAYMENT TRENDS ---\n")
+print(unite_yearly, n = Inf)
+
+
+# Visualization: yearly recorded payment amounts
+
+ggplot(unite_yearly, aes(x = Year, y = Total_Amount)) +
+  geom_line(color = "steelblue", linewidth = 1) +
+  geom_point(color = "steelblue", size = 2.5) +
+  scale_y_continuous(labels = scales::dollar) +
+  scale_x_continuous(breaks = unique(unite_yearly$Year)) +
+  labs(
+    title = "UNITE Recorded Payment Amounts by Year",
+    x = "Year",
+    y = "Total Recorded Payment Amount"
+  ) +
+  theme_minimal(base_size = 12)
+
+
+# Visualization: positive payment distribution
+
+unite_payments %>%
+  filter(payment_amount > 0) %>%
+  ggplot(aes(x = payment_amount)) +
+  geom_histogram(
+    bins = 40,
+    fill = "steelblue",
+    color = "white"
+  ) +
+  scale_x_log10(labels = scales::dollar) +
+  labs(
+    title = "Distribution of Positive UNITE Payment Amounts",
+    subtitle = "Logarithmic scale; zero and negative amounts excluded",
+    x = "Payment Amount (Log Scale)",
+    y = "Number of Transactions"
+  ) +
+  theme_minimal(base_size = 12)
+
+```
+
+The UNITE payment dataset contains 1,722,698 transaction records spanning 2020 through 2026. The analysis reveals an overall increase in recorded payment activity between 2021 and 2025, with annual payment amounts rising from approximately $3.02 million to $3.73 million. During the same period, the number of recorded transactions increased from 251,952 to 325,591, while the number of unique annual donors increased from 33,499 to 39,722. The 2026 records show approximately $2.03 million in payments; however, the reporting period must be verified before interpreting this amount as an annual decline. Payment frequency analysis reveals that monthly payments account for approximately 85.55% of transactions, compared with 14.45% classified as annual payments. Additionally, Renew represents the largest gift-type category, accounting for approximately 71% of records. These findings suggest that recurring and renewal-related transactions are prominent features of UNITE's recorded payment activity. The distribution of positive payment amounts is concentrated at relatively small values, with comparatively few high-value transactions. This indicates that individual transaction amounts alone may not adequately represent a donor's overall financial contribution. For PBS Utah's major-donor prediction project, these findings highlight the importance of analyzing giving patterns at the donor level rather than solely at the transaction level. Donation frequency, annual giving totals, cumulative giving, donor tenure, and recent contribution activity may provide useful predictors of future major giving. Before these measures are used for predictive modeling, transaction status, payment identifier uniqueness, and reporting-period completeness should be validated. Further analysis will also determine whether UNITE records overlap with historical Team Approach payments.
+
+
+## 5.2 Legacy Payment Analysis
+```{r }
+
+# 1. Overall legacy payment summary
+
+legacy_summary <- legacy_payments %>%
+  summarise(
+    Total_Records = n(),
+
+    Unique_Accounts = n_distinct(
+      ta_account_id, na.rm = TRUE
+    ),
+
+    Unique_Constituents = n_distinct(
+      constituent_id_1, na.rm = TRUE
+    ),
+
+    Missing_Account_IDs = sum(is.na(ta_account_id)),
+
+    Missing_Constituent_IDs = sum(
+      is.na(constituent_id_1)
+    ),
+
+    Exact_Duplicate_Rows = sum(
+      duplicated(legacy_payments)
+    ),
+
+    Zero_Payments = sum(
+      payment_amount == 0, na.rm = TRUE
+    ),
+
+    Negative_Payments = sum(
+      payment_amount < 0, na.rm = TRUE
+    ),
+
+    Positive_Payments = sum(
+      payment_amount > 0, na.rm = TRUE
+    ),
+
+    Total_Payment_Amount = sum(
+      payment_amount, na.rm = TRUE
+    ),
+
+    Mean_Payment = round(
+      mean(payment_amount, na.rm = TRUE), 2
+    ),
+
+    Median_Payment = median(
+      payment_amount, na.rm = TRUE
+    ),
+
+    Maximum_Payment = max(
+      payment_amount, na.rm = TRUE
+    ),
+
+    P95 = quantile(
+      payment_amount, 0.95, na.rm = TRUE
+    ),
+
+    P99 = quantile(
+      payment_amount, 0.99, na.rm = TRUE
+    ),
+
+    Earliest_Date = min(gift_date, na.rm = TRUE),
+
+    Latest_Date = max(gift_date, na.rm = TRUE)
+  )
+
+cat("\n--- LEGACY PAYMENT SUMMARY ---\n")
+print(legacy_summary, width = Inf)
+
+
+# 2. Gift types and payment methods
+
+cat("\n--- GIFT KIND ---\n")
+print(
+  legacy_payments %>%
+    count(gift_kind, sort = TRUE),
+  n = Inf
+)
+
+cat("\n--- GIFT TYPE ---\n")
+print(
+  legacy_payments %>%
+    count(gift_type, sort = TRUE),
+  n = Inf
+)
+
+cat("\n--- PAYMENT METHODS ---\n")
+print(
+  legacy_payments %>%
+    count(payment_method, sort = TRUE),
+  n = Inf
+)
+
+
+# 3. Historical payment trends by year
+
+legacy_yearly <- legacy_payments %>%
+  mutate(
+    Year = lubridate::year(gift_date)
+  ) %>%
+  group_by(Year) %>%
+  summarise(
+    Transactions = n(),
+
+    Unique_Accounts = n_distinct(
+      ta_account_id, na.rm = TRUE
+    ),
+
+    Unique_Constituents = n_distinct(
+      constituent_id_1, na.rm = TRUE
+    ),
+
+    Total_Amount = sum(
+      payment_amount, na.rm = TRUE
+    ),
+
+    Average_Payment = round(
+      mean(payment_amount, na.rm = TRUE), 2
+    ),
+
+    .groups = "drop"
+  ) %>%
+  arrange(Year)
+
+cat("\n--- HISTORICAL YEARLY PAYMENT TRENDS ---\n")
+print(legacy_yearly, n = Inf)
+
+
+# 4. Visualization: yearly payment amounts
+
+ggplot(
+  legacy_yearly %>% filter(!is.na(Year)),
+  aes(x = Year, y = Total_Amount)
+) +
+  geom_line(
+    color = "steelblue",
+    linewidth = 1
+  ) +
+  geom_point(
+    color = "steelblue",
+    size = 2
+  ) +
+  scale_y_continuous(
+    labels = scales::dollar
+  ) +
+  labs(
+    title = "Historical Team Approach Payment Amounts",
+    subtitle = "Recorded payment amounts by calendar year",
+    x = "Year",
+    y = "Total Recorded Payment Amount"
+  ) +
+  theme_minimal(base_size = 12)
+
+
+# 5. Visualization: positive payment distribution
+
+legacy_payments %>%
+  filter(
+    !is.na(payment_amount),
+    payment_amount > 0
+  ) %>%
+  ggplot(
+    aes(x = payment_amount)
+  ) +
+  geom_histogram(
+    bins = 40,
+    fill = "steelblue",
+    color = "white"
+  ) +
+  scale_x_log10(
+    labels = scales::dollar
+  ) +
+  labs(
+    title = "Distribution of Positive Legacy Payments",
+    subtitle = "Logarithmic scale; zero and negative amounts excluded",
+    x = "Payment Amount (Log Scale)",
+    y = "Number of Transactions"
+  ) +
+  theme_minimal(base_size = 12)
+
+
+# 6. Check potential overlap with UNITE
+
+date_overlap <- tibble(
+  Dataset = c("Legacy", "UNITE"),
+  Earliest_Date = c(
+    min(legacy_payments$gift_date, na.rm = TRUE),
+    min(unite_payments$credit_date, na.rm = TRUE)
+  ),
+  Latest_Date = c(
+    max(legacy_payments$gift_date, na.rm = TRUE),
+    max(unite_payments$credit_date, na.rm = TRUE)
+  )
+)
+
+cat("\n--- PAYMENT DATE COVERAGE ---\n")
+print(date_overlap)
+
+# Compare overlapping constituent identifiers
+
+id_overlap <- tibble(
+  Metric = c(
+    "Unique Legacy Constituent IDs",
+    "Unique UNITE Donor IDs",
+    "IDs Appearing in Both Datasets"
+  ),
+  Count = c(
+    n_distinct(
+      legacy_payments$constituent_id_1,
+      na.rm = TRUE
+    ),
+    n_distinct(
+      unite_payments$donor_id,
+      na.rm = TRUE
+    ),
+    length(intersect(
+      unique(na.omit(legacy_payments$constituent_id_1)),
+      unique(na.omit(unite_payments$donor_id))
+    ))
+  )
+)
+
+cat("\n--- DONOR IDENTIFIER OVERLAP ---\n")
+print(id_overlap)
+
+```
+
+### 5.2.5 Findings and Business Implications
+
+The Team Approach legacy payments dataset contains 1,202,857 records and provides historical fundraising information spanning July 26, 1983, through June 28, 2020. The dataset includes 108,553 unique constituent identifiers, offering an extensive historical perspective on donor giving behavior. The annual payment analysis shows substantial growth in recorded fundraising activity over time. Between 2015 and 2019, annual recorded payment amounts increased from approximately $1.72 million to $3.22 million, while transaction counts increased from 62,739 to 129,335. The lower recorded amount in 2020 reflects a partial reporting period, as the legacy dataset ends in June 2020. The distribution of positive payment amounts is concentrated at relatively small values, with comparatively fewer high-value transactions. This pattern highlights the importance of examining cumulative giving and donation frequency rather than evaluating donor potential using individual transactions alone. Comparison with the UNITE dataset reveals that the two systems cover consecutive reporting periods. Team Approach records end on June 28, 2020, while UNITE records begin on July 1, 2020. Furthermore, 35,617 constituent identifiers appear in both datasets, indicating that a substantial group of donors is represented across the historical and newer payment systems. These findings support the potential integration of Team Approach and UNITE records to construct longer-term donor giving histories. For PBS Utah's major-donor prediction project, this could enable the development of predictive features such as donor tenure, lifetime giving, donation frequency, and historical giving trends.
+
+Before integrating the datasets, additional validation is needed to confirm consistency in constituent identifiers, payment definitions, and transaction-level records. Because the legacy system may contain household-level accounts, donor-level aggregation must account for differences between accounts and individual constituents.
+
+## 5.3 Donor Behavior and RFM Analysis
+
+```{r unite rfm analysis}
+# 1. Define reference date
+reference_date <- as.Date("2026-06-30")
+
+# 2. Examine eligible and excluded payment records
+
+payment_validation <- unite_payments %>%
+  mutate(
+    eligible_payment = (
+      pledge_gift_status == "Paid" &
+      payment_amount > 0 &
+      !is.na(donor_id) &
+      !is.na(credit_date) &
+      credit_date <= reference_date
+    )
+  ) %>%
+  count(eligible_payment, name = "Transactions")
+
+cat("\n--- PAYMENT ELIGIBILITY ---\n")
+print(payment_validation)
+
+# 3. Prepare eligible UNITE payments
+# Keep the original dataset unchanged
+
+unite_rfm_payments <- unite_payments %>%
+  filter(
+    pledge_gift_status == "Paid",
+    payment_amount > 0,
+    !is.na(donor_id),
+    !is.na(credit_date),
+    credit_date <= reference_date
+  )
+
+# 4. Calculate donor-level RFM metrics
+
+donor_rfm <- unite_rfm_payments %>%
+  group_by(donor_id) %>%
+  summarise(
+    First_Payment = min(credit_date),
+    Last_Payment = max(credit_date),
+
+    Recency_Days = as.numeric(
+      reference_date - max(credit_date)
+    ),
+
+    Frequency = n(),
+
+    Monetary = sum(
+      payment_amount,
+      na.rm = TRUE
+    ),
+
+    Average_Payment = mean(payment_amount),
+
+    Maximum_Payment = max(payment_amount),
+
+    Active_Years = n_distinct(
+      year(credit_date)
+    ),
+
+    .groups = "drop"
+  )
+
+cat("\n--- DONOR-LEVEL SUMMARY ---\n")
+
+donor_summary <- donor_rfm %>%
+  summarise(
+    Total_Donors = n(),
+
+    Mean_Recency = round(mean(Recency_Days), 2),
+    Median_Recency = median(Recency_Days),
+
+    Mean_Frequency = round(mean(Frequency), 2),
+    Median_Frequency = median(Frequency),
+
+    Mean_Monetary = round(mean(Monetary), 2),
+    Median_Monetary = median(Monetary),
+
+    P90_Monetary = quantile(Monetary, 0.90),
+    P95_Monetary = quantile(Monetary, 0.95),
+    P99_Monetary = quantile(Monetary, 0.99),
+
+    Maximum_Monetary = max(Monetary)
+  )
+
+print(donor_summary, width = Inf)
+
+
+# 5. Create descriptive donor segments
+# These are NOT official PBS major-donor thresholds
+
+donor_rfm <- donor_rfm %>%
+  mutate(
+    Giving_Segment = case_when(
+      Monetary < 100 ~ "Under $100",
+      Monetary < 500 ~ "$100-$499",
+      Monetary < 1000 ~ "$500-$999",
+      Monetary < 5000 ~ "$1,000-$4,999",
+      TRUE ~ "$5,000+"
+    ),
+    Giving_Segment = factor(
+      Giving_Segment,
+      levels = c(
+        "Under $100",
+        "$100-$499",
+        "$500-$999",
+        "$1,000-$4,999",
+        "$5,000+"
+      )
+    )
+  )
+
+donor_segments <- donor_rfm %>%
+  group_by(Giving_Segment) %>%
+  summarise(
+    Donors = n(),
+    Total_Giving = sum(Monetary),
+    Average_Giving = mean(Monetary),
+    .groups = "drop"
+  ) %>%
+  mutate(
+    Donor_Percentage = round(
+      Donors / sum(Donors) * 100, 2
+    ),
+    Giving_Percentage = round(
+      Total_Giving / sum(Total_Giving) * 100, 2
+    )
+  )
+
+cat("\n--- DONOR GIVING SEGMENTS ---\n")
+print(donor_segments, n = Inf, width = Inf)
+
+
+# 6. Recency categories
+
+recency_summary <- donor_rfm %>%
+  mutate(
+    Recency_Group = case_when(
+      Recency_Days <= 90 ~ "0-90 days",
+      Recency_Days <= 365 ~ "91-365 days",
+      Recency_Days <= 730 ~ "366-730 days",
+      TRUE ~ "Over 730 days"
+    )
+  ) %>%
+  count(Recency_Group, name = "Donors") %>%
+  mutate(
+    Percentage = round(
+      Donors / sum(Donors) * 100, 2
+    )
+  )
+
+cat("\n--- DONOR RECENCY DISTRIBUTION ---\n")
+print(recency_summary)
+
+
+# 7. Visualization: donor monetary segments
+
+ggplot(
+  donor_segments,
+  aes(
+    x = Giving_Segment,
+    y = Donor_Percentage
+  )
+) +
+  geom_col(
+    fill = "steelblue",
+    width = 0.7
+  ) +
+  geom_text(
+    aes(label = paste0(Donor_Percentage, "%")),
+    vjust = -0.4,
+    size = 3.5
+  ) +
+  scale_y_continuous(
+    expand = expansion(mult = c(0, 0.15))
+  ) +
+  labs(
+    title = "UNITE Donors by Cumulative Giving Segment",
+    subtitle = "Positive paid transactions through June 30, 2026",
+    x = "Total Recorded Giving",
+    y = "Percentage of Donors"
+  ) +
+  theme_minimal(base_size = 12)
+
+
+# 8. Visualization: donor recency
+
+ggplot(
+  recency_summary,
+  aes(
+    x = reorder(Recency_Group, Donors),
+    y = Donors
+  )
+) +
+  geom_col(
+    fill = "steelblue",
+    width = 0.7
+  ) +
+  geom_text(
+    aes(label = comma(Donors)),
+    hjust = -0.15,
+    size = 3.5
+  ) +
+  coord_flip() +
+  scale_y_continuous(
+    labels = comma,
+    expand = expansion(mult = c(0, 0.15))
+  ) +
+  labs(
+    title = "UNITE Donor Recency Distribution",
+    subtitle = "Days since most recent eligible payment",
+    x = "Recency Group",
+    y = "Number of Donors"
+  ) +
+  theme_minimal(base_size = 12)
+
+```
+
+The donor-level Recency, Frequency, and Monetary (RFM) analysis examined 1,721,612 eligible UNITE payment transactions associated with 71,643 unique donors. The analysis used June 30, 2026, as the reference date and included positive payments recorded with Paid status. Donor giving is highly concentrated. The median cumulative giving amount is $120, compared with a mean of approximately $280, indicating a right-skewed distribution. Approximately 85.49% of donors contributed less than $500 during the observed UNITE period. In contrast, only nine donors (0.01%) contributed $5,000 or more, collectively accounting for approximately 11.4% of recorded giving. The maximum donor-level cumulative amount exceeds $1.46 million, suggesting the presence of substantial outliers that require further validation. Payment frequency also varies considerably, with donors making an average of approximately 24 payments and a median of 12 payments during the observed period. This highlights the importance of evaluating cumulative and recurring contributions rather than individual payment amounts alone. Recency analysis reveals that 41.7% of donors made their most recent eligible payment within 90 days of June 30, 2026, while 37.2% had not contributed for more than 730 days. This indicates substantial variation in recent donor activity and suggests that recency may be useful for distinguishing active and inactive donor segments. For PBS Utah's major-donor prediction project, these results highlight the potential value of historical cumulative giving, payment frequency, recent giving activity, and donor tenure as predictive features. However, the analysis is descriptive and does not establish future major-donor potential. The unusually large cumulative giving values require further investigation, and a formal major-donor definition remains necessary before developing a predictive target.
+
+
+# 6. Campaign and Audience Engagement Analysis
+
+```{r campaign effectiveness analysis}
+
+
+# Create cleaned working dataset
+# Preserve original campaign_members
+
+campaign_clean <- campaign_members %>%
+  distinct() %>%
+  mutate(
+    campaign_start_date = mdy(campaign_start_date),
+    responded_date = mdy(responded_date)
+  )
+
+cat("\n--- CAMPAIGN DATA QUALITY ---\n")
+
+campaign_quality <- tibble(
+  Original_Records = nrow(campaign_members),
+  Cleaned_Records = nrow(campaign_clean),
+  Duplicates_Removed = nrow(campaign_members) -
+    nrow(campaign_clean),
+  Unique_Constituents = n_distinct(
+    campaign_clean$constituent_id
+  ),
+  Unique_Marketing_Codes = n_distinct(
+    campaign_clean$marketing_code
+  ),
+  Missing_Start_Dates = sum(
+    is.na(campaign_clean$campaign_start_date)
+  ),
+  Missing_Response_Dates = sum(
+    is.na(campaign_clean$responded_date)
+  )
+)
+
+print(campaign_quality, width = Inf)
+
+
+# Overall campaign response rate
+
+campaign_response <- campaign_clean %>%
+  summarise(
+    Total_Records = n(),
+    Responded = sum(responded == TRUE, na.rm = TRUE),
+    Did_Not_Respond = sum(
+      responded == FALSE, na.rm = TRUE
+    ),
+    Missing_Response_Flags = sum(is.na(responded)),
+    Response_Rate = round(
+      mean(responded == TRUE, na.rm = TRUE) * 100, 2
+    )
+  )
+
+cat("\n--- OVERALL CAMPAIGN RESPONSE ---\n")
+print(campaign_response, width = Inf)
+
+
+# Validate campaign code relationships
+
+campaign_code_check <- tibble(
+  Campaign_Codes_Total = nrow(campaign_codes),
+  Unique_Campaign_Codes = n_distinct(
+    campaign_codes$marketing_code
+  ),
+  Matched_Member_Records = sum(
+    campaign_clean$marketing_code %in%
+      campaign_codes$marketing_code
+  ),
+  Unmatched_Member_Records = sum(
+    !campaign_clean$marketing_code %in%
+      campaign_codes$marketing_code
+  )
+)
+
+cat("\n--- CAMPAIGN CODE VALIDATION ---\n")
+print(campaign_code_check, width = Inf)
+
+
+# Join campaign classifications
+# Only use unique marketing codes to avoid row multiplication
+
+campaign_lookup <- campaign_codes %>%
+  distinct(marketing_code, .keep_all = TRUE) %>%
+  select(
+    marketing_code,
+    source_category,
+    communication_method,
+    communication_type,
+    campaign_type,
+    active
+  )
+
+campaign_enriched <- campaign_clean %>%
+  left_join(
+    campaign_lookup,
+    by = "marketing_code"
+  )
+
+# Check row counts after joining
+stopifnot(
+  nrow(campaign_enriched) == nrow(campaign_clean)
+)
+
+
+# Response rates by communication method
+
+response_by_channel <- campaign_enriched %>%
+  mutate(
+    communication_method = replace_na(
+      communication_method,
+      "Unknown"
+    )
+  ) %>%
+  group_by(communication_method) %>%
+  summarise(
+    Campaign_Records = n(),
+    Responses = sum(responded == TRUE, na.rm = TRUE),
+    Response_Rate = round(
+      mean(responded == TRUE, na.rm = TRUE) * 100, 2
+    ),
+    .groups = "drop"
+  ) %>%
+  arrange(desc(Campaign_Records))
+
+cat("\n--- RESPONSE BY COMMUNICATION METHOD ---\n")
+print(response_by_channel, n = Inf)
+
+
+# Campaign engagement by constituent type
+
+constituent_lookup <- constituents %>%
+  select(constituent_id, constituent_type) %>%
+  distinct(constituent_id, .keep_all = TRUE)
+
+campaign_with_types <- campaign_enriched %>%
+  left_join(
+    constituent_lookup,
+    by = "constituent_id"
+  )
+
+response_by_type <- campaign_with_types %>%
+  mutate(
+    constituent_type = replace_na(
+      constituent_type,
+      "Unknown"
+    )
+  ) %>%
+  group_by(constituent_type) %>%
+  summarise(
+    Campaign_Records = n(),
+    Unique_Constituents = n_distinct(constituent_id),
+    Responses = sum(responded == TRUE, na.rm = TRUE),
+    Response_Rate = round(
+      mean(responded == TRUE, na.rm = TRUE) * 100, 2
+    ),
+    .groups = "drop"
+  ) %>%
+  arrange(desc(Campaign_Records))
+
+cat("\n--- RESPONSE BY CONSTITUENT TYPE ---\n")
+print(response_by_type, n = Inf)
+
+
+# Visualization: response rate by channel
+
+ggplot(
+  response_by_channel,
+  aes(
+    x = reorder(communication_method, Response_Rate),
+    y = Response_Rate
+  )
+) +
+  geom_col(fill = "steelblue") +
+  geom_text(
+    aes(label = paste0(Response_Rate, "%")),
+    hjust = -0.15,
+    size = 3.5
+  ) +
+  coord_flip() +
+  scale_y_continuous(
+    expand = expansion(mult = c(0, 0.2))
+  ) +
+  labs(
+    title = "Campaign Response Rate by Communication Method",
+    x = "Communication Method",
+    y = "Response Rate (%)"
+  ) +
+  theme_minimal(base_size = 12)
+
+
+# Visualization: response rate by constituent type
+
+response_by_type %>%
+  slice_max(
+    Campaign_Records,
+    n = 5,
+    with_ties = FALSE
+  ) %>%
+  ggplot(
+    aes(
+      x = reorder(constituent_type, Response_Rate),
+      y = Response_Rate
+    )
+  ) +
+  geom_col(fill = "steelblue") +
+  geom_text(
+    aes(label = paste0(Response_Rate, "%")),
+    hjust = -0.15,
+    size = 3.5
+  ) +
+  coord_flip() +
+  scale_y_continuous(
+    expand = expansion(mult = c(0, 0.2))
+  ) +
+  labs(
+    title = "Campaign Response Rate by Constituent Type",
+    subtitle = "Five Largest Groups by Campaign Records",
+    x = "Constituent Type",
+    y = "Response Rate (%)"
+  ) +
+  theme_minimal(base_size = 12)
+```
+
+
+The campaign effectiveness analysis examined recorded campaign participation and response behavior across PBS Utah's communication methods and constituent classifications. Exact duplicate records were excluded from the working dataset to reduce potential overcounting, while the original data was preserved. Response rates varied across communication methods. Mail recorded the highest observed response rate at 2.76%, followed closely by Legacy at 2.73%. Other channels had lower recorded response rates, including Digital (1.30%), Miscellaneous (1.24%), Email (0.72%), Phone (0.56%), and In-Person (0.08%). Legacy represented the largest volume among the reported communication methods, with 560,791 campaign records and 15,314 responses. Campaign response behavior also differed across constituent classifications. Among the five largest constituent groups, Donors had the highest response rate at 2.31%, followed by Alumni (No Degree) at 2.26%, Alumni (Degree) at 2.23%, Parents at 2.08%, and Friends at 1.83%. The difference between Donors and Friends was 0.48 percentage points, suggesting that recorded campaign engagement varies by constituent classification. For PBS Utah's major-donor prediction project, campaign engagement may provide additional information about constituent responsiveness beyond demographic characteristics and historical giving. Potential predictive features include prior campaign exposure, response frequency, and historical response rates.
+
+
+## 6.2 Passport Viewing Engagement Analysis
+
+```{r passport viewing analysis}
+
+
+# 1. Overall Passport viewing summary
+
+passport_summary <- passport_viewing %>%
+  summarise(
+    Total_Records = n(),
+
+    Unique_Viewers = n_distinct(
+      constituent_id, na.rm = TRUE
+    ),
+
+    Total_Titles_Viewed = sum(
+      titles_viewed, na.rm = TRUE
+    ),
+
+    Average_Titles_Per_Record = round(
+      mean(titles_viewed, na.rm = TRUE), 2
+    ),
+
+    Median_Titles_Per_Record = median(
+      titles_viewed, na.rm = TRUE
+    ),
+
+    Average_Percent_Watched = round(
+      mean(mean_percent_watched, na.rm = TRUE) * 100, 2
+    ),
+
+    Earliest_FY = min(fiscal_year, na.rm = TRUE),
+
+    Latest_FY = max(fiscal_year, na.rm = TRUE),
+
+    Missing_Values = sum(is.na(passport_viewing))
+  )
+
+cat("\n--- PASSPORT VIEWING OVERVIEW ---\n")
+print(passport_summary, width = Inf)
+
+
+# 2. Viewing activity by fiscal year
+
+passport_yearly <- passport_viewing %>%
+  group_by(fiscal_year) %>%
+  summarise(
+    Viewing_Records = n(),
+
+    Unique_Viewers = n_distinct(
+      constituent_id, na.rm = TRUE
+    ),
+
+    Total_Titles_Viewed = sum(
+      titles_viewed, na.rm = TRUE
+    ),
+
+    Average_Titles_Per_Record = round(
+      mean(titles_viewed, na.rm = TRUE), 2
+    ),
+
+    .groups = "drop"
+  ) %>%
+  arrange(fiscal_year)
+
+cat("\n--- VIEWING BY FISCAL YEAR ---\n")
+print(passport_yearly, n = Inf)
+
+
+# 3. Content genre analysis
+
+passport_genres <- passport_viewing %>%
+  group_by(genre) %>%
+  summarise(
+    Viewing_Records = n(),
+
+    Unique_Viewers = n_distinct(
+      constituent_id, na.rm = TRUE
+    ),
+
+    Total_Titles_Viewed = sum(
+      titles_viewed, na.rm = TRUE
+    ),
+
+    Average_Percent_Watched = round(
+      weighted.mean(
+        mean_percent_watched,
+        w = titles_viewed,
+        na.rm = TRUE
+      ) * 100, 2
+    ),
+
+    .groups = "drop"
+  ) %>%
+  arrange(desc(Total_Titles_Viewed))
+
+cat("\n--- VIEWING BY GENRE ---\n")
+print(passport_genres, n = Inf)
+
+
+# 4. Validate constituent ID matching
+
+passport_match <- tibble(
+  Total_Passport_Viewers = n_distinct(
+    passport_viewing$constituent_id
+  ),
+
+  Matched_Viewers = length(intersect(
+    unique(passport_viewing$constituent_id),
+    unique(constituents$constituent_id)
+  )),
+
+  Unmatched_Viewers = length(setdiff(
+    unique(passport_viewing$constituent_id),
+    unique(constituents$constituent_id)
+  ))
+)
+
+cat("\n--- PASSPORT CONSTITUENT MATCHING ---\n")
+print(passport_match)
+
+
+# 5. Viewing activity by constituent type
+
+passport_enriched <- passport_viewing %>%
+  left_join(
+    constituents %>%
+      select(constituent_id, constituent_type),
+    by = "constituent_id"
+  )
+
+passport_by_type <- passport_enriched %>%
+  mutate(
+    constituent_type = replace_na(
+      constituent_type, "Unknown"
+    )
+  ) %>%
+  group_by(constituent_type) %>%
+  summarise(
+    Unique_Viewers = n_distinct(constituent_id),
+
+    Total_Titles_Viewed = sum(
+      titles_viewed, na.rm = TRUE
+    ),
+
+    Average_Titles_Per_Viewer = round(
+      Total_Titles_Viewed / Unique_Viewers, 2
+    ),
+
+    .groups = "drop"
+  ) %>%
+  arrange(desc(Unique_Viewers))
+
+cat("\n--- VIEWING BY CONSTITUENT TYPE ---\n")
+print(passport_by_type, n = Inf)
+
+
+# 6. Visualization: annual viewing trends
+
+ggplot(
+  passport_yearly,
+  aes(
+    x = fiscal_year,
+    y = Total_Titles_Viewed
+  )
+) +
+  geom_line(
+    color = "steelblue",
+    linewidth = 1
+  ) +
+  geom_point(
+    color = "steelblue",
+    size = 2.5
+  ) +
+  scale_y_continuous(
+    labels = comma
+  ) +
+  scale_x_continuous(
+    breaks = sort(unique(passport_yearly$fiscal_year))
+  ) +
+  labs(
+    title = "PBS Passport Viewing Activity by Fiscal Year",
+    subtitle = "Total recorded titles viewed",
+    x = "Fiscal Year",
+    y = "Total Titles Viewed"
+  ) +
+  theme_minimal(base_size = 12)
+
+
+# 7. Visualization: top genres
+
+passport_genres %>%
+  slice_max(
+    Total_Titles_Viewed,
+    n = 10,
+    with_ties = FALSE
+  ) %>%
+  ggplot(
+    aes(
+      x = reorder(genre, Total_Titles_Viewed),
+      y = Total_Titles_Viewed
+    )
+  ) +
+  geom_col(fill = "steelblue") +
+  coord_flip() +
+  scale_y_continuous(labels = comma) +
+  labs(
+    title = "Top 10 PBS Passport Content Genres",
+    subtitle = "Ranked by total recorded titles viewed",
+    x = "Genre",
+    y = "Total Titles Viewed"
+  ) +
+  theme_minimal(base_size = 12)
+
+```
+
+
+The PBS Passport viewing dataset contains 444,741 records representing 70,515 unique viewers across fiscal years 2021–2026. All 70,515 viewer identifiers successfully match records in the constituent dataset, representing approximately 35.95% of the overall constituent population. This complete identifier match provides a strong foundation for integrating viewing activity with donor characteristics. The annual viewing analysis shows relatively stable recorded activity from FY2021 through FY2025, followed by a substantial increase in FY2026. This suggests growth in recorded Passport engagement, although further analysis is necessary to determine whether the increase reflects a larger viewing audience or greater activity among existing viewers. Drama is the most frequently viewed content genre, followed by Science and Nature, History, and News and Public Affairs. These findings indicate that viewing activity is concentrated in several content categories. Viewing engagement also differs across constituent classifications. Donors represent the largest viewing group, with 36,112 unique viewers and an average of 59.2 recorded titles per viewer. Friends account for 22,916 viewers, averaging 53.1 titles per viewer. Other constituent categories, including Alumni and Parents, exhibit comparable but somewhat different viewing patterns. For PBS Utah's major-donor prediction project, Passport viewing data may provide additional engagement-related features, including total titles viewed, active viewing years, content preferences, and average viewing completion. However, these descriptive associations do not demonstrate that higher viewing activity causes increased donations or greater major-donor potential. Further analysis combining viewing history with actual payment records is necessary to assess its predictive usefulness.
+
+# 7. Fundraising Relationships and Data Integration
+## 7.1 Fundraising Relationships and Operations
+```{r fundraising operations analysis}
+
+# SOFT CREDIT ANALYSIS
+
+cat("\n--- SOFT CREDIT OVERVIEW ---\n")
+
+soft_credit_summary <- soft_credits %>%
+  summarise(
+    Total_Records = n(),
+    Unique_Credit_IDs = n_distinct(credit_id),
+    Unique_Credited_Constituents = n_distinct(
+      soft_credit_constituent_id, na.rm = TRUE
+    ),
+    Exact_Duplicate_Rows = sum(duplicated(soft_credits)),
+    Total_Credited_Amount = sum(
+      credit_amount, na.rm = TRUE
+    ),
+    Mean_Credit = round(
+      mean(credit_amount, na.rm = TRUE), 2
+    ),
+    Median_Credit = median(credit_amount, na.rm = TRUE),
+    Maximum_Credit = max(credit_amount, na.rm = TRUE),
+    Negative_Credits = sum(credit_amount < 0, na.rm = TRUE),
+    Earliest_Date = min(credit_date, na.rm = TRUE),
+    Latest_Date = max(credit_date, na.rm = TRUE)
+  )
+
+print(soft_credit_summary, width = Inf)
+
+# Credit classifications
+cat("\n--- SOFT CREDIT TYPES ---\n")
+
+print(
+  soft_credits %>%
+    count(credit_type, sort = TRUE),
+  n = Inf
+)
+
+# Validate constituent matching
+cat("\n--- SOFT CREDIT CONSTITUENT MATCHING ---\n")
+
+soft_credit_match <- tibble(
+  Unique_Credited_Constituents = n_distinct(
+    soft_credits$soft_credit_constituent_id,
+    na.rm = TRUE
+  ),
+  Matched_Constituents = length(intersect(
+    unique(na.omit(soft_credits$soft_credit_constituent_id)),
+    unique(constituents$constituent_id)
+  )),
+  Unmatched_Constituents = length(setdiff(
+    unique(na.omit(soft_credits$soft_credit_constituent_id)),
+    unique(constituents$constituent_id)
+  ))
+)
+
+print(soft_credit_match)
+
+
+
+# CULTIVATION ACTIVITY ANALYSIS
+
+
+cat("\n--- CULTIVATION OVERVIEW ---\n")
+
+cultivation_summary <- cultivation %>%
+  summarise(
+    Total_Records = n(),
+    Unique_Prospects = n_distinct(synthetic_id),
+    Unique_Portfolios = n_distinct(portfolio_id),
+    Selected = sum(selected, na.rm = TRUE),
+    Contacted = sum(contacted, na.rm = TRUE),
+    Holdout = sum(holdout, na.rm = TRUE),
+    Program_Adopted = sum(program_adopted, na.rm = TRUE),
+    Earliest_FY = min(fiscal_year, na.rm = TRUE),
+    Latest_FY = max(fiscal_year, na.rm = TRUE)
+  )
+
+print(cultivation_summary, width = Inf)
+
+# Inspect how cultivation flags relate
+cat("\n--- CULTIVATION STATUS COMBINATIONS ---\n")
+
+cultivation_status <- cultivation %>%
+  count(
+    selected, contacted, holdout, program_adopted,
+    name = "Records",
+    sort = TRUE
+  )
+
+print(cultivation_status, n = Inf)
+
+# Cultivation by fiscal year
+cat("\n--- CULTIVATION BY FISCAL YEAR ---\n")
+
+cultivation_yearly <- cultivation %>%
+  group_by(fiscal_year) %>%
+  summarise(
+    Prospects = n_distinct(synthetic_id),
+    Selected = sum(selected, na.rm = TRUE),
+    Contacted = sum(contacted, na.rm = TRUE),
+    Holdout = sum(holdout, na.rm = TRUE),
+    Adopted = sum(program_adopted, na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  arrange(fiscal_year)
+
+print(cultivation_yearly, n = Inf)
+
+
+# FUNDRAISING OFFICER PORTFOLIOS
+
+
+cat("\n--- OFFICER PORTFOLIO OVERVIEW ---\n")
+
+portfolio_summary <- officer_portfolios %>%
+  summarise(
+    Total_Portfolios = n(),
+    Unique_Officers = n_distinct(officer_id),
+    Total_Capacity = sum(capacity, na.rm = TRUE),
+    Average_Capacity = round(mean(capacity, na.rm = TRUE), 2),
+    Minimum_Capacity = min(capacity, na.rm = TRUE),
+    Maximum_Capacity = max(capacity, na.rm = TRUE)
+  )
+
+print(portfolio_summary, width = Inf)
+
+cat("\n--- INDIVIDUAL OFFICER PORTFOLIOS ---\n")
+
+print(
+  officer_portfolios %>%
+    arrange(desc(capacity)),
+  n = Inf
+)
+
+
+# 4. CONNECT CULTIVATION TO PORTFOLIOS
+
+
+cultivation_portfolio <- cultivation %>%
+  left_join(
+    officer_portfolios,
+    by = "portfolio_id",
+    relationship = "many-to-one"
+  )
+
+cat("\n--- PORTFOLIO MATCHING ---\n")
+
+portfolio_matching <- cultivation_portfolio %>%
+  summarise(
+    Cultivation_Records = n(),
+    Matched_Portfolios = sum(!is.na(officer_id)),
+    Unmatched_Portfolios = sum(is.na(officer_id))
+  )
+
+print(portfolio_matching)
+
+cat("\n--- CULTIVATION ACTIVITY BY PORTFOLIO ---\n")
+
+portfolio_activity <- cultivation_portfolio %>%
+  group_by(portfolio_id, officer_id, capacity) %>%
+  summarise(
+    Prospects = n_distinct(synthetic_id),
+    Selected = sum(selected, na.rm = TRUE),
+    Contacted = sum(contacted, na.rm = TRUE),
+    Holdout = sum(holdout, na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  mutate(
+    Capacity_Utilization = if_else(
+      !is.na(capacity) & capacity > 0,
+      round(Prospects / capacity * 100, 2),
+      NA_real_
+    )
+  ) %>%
+  arrange(desc(Prospects))
+
+print(portfolio_activity, n = Inf)
+
+
+# 5. VISUALIZATIONS
+
+
+# Figure 1: Cultivation activity by fiscal year
+
+cultivation_yearly %>%
+  select(fiscal_year, Selected, Contacted, Holdout) %>%
+  pivot_longer(
+    cols = c(Selected, Contacted, Holdout),
+    names_to = "Activity",
+    values_to = "Count"
+  ) %>%
+  ggplot(
+    aes(x = factor(fiscal_year), y = Count, fill = Activity)
+  ) +
+  geom_col(position = "dodge") +
+  scale_y_continuous(labels = comma) +
+  labs(
+    title = "PBS Utah Cultivation Activity by Fiscal Year",
+    x = "Fiscal Year",
+    y = "Number of Records",
+    fill = "Activity"
+  ) +
+  theme_minimal(base_size = 12)
+
+
+# Figure 2: Portfolio activity
+
+ggplot(
+  portfolio_activity,
+  aes(
+    x = reorder(portfolio_id, Prospects),
+    y = Prospects
+  )
+) +
+  geom_col(fill = "steelblue") +
+  geom_text(
+    aes(label = comma(Prospects)),
+    hjust = -0.15
+  ) +
+  coord_flip() +
+  scale_y_continuous(
+    labels = comma,
+    expand = expansion(mult = c(0, 0.15))
+  ) +
+  labs(
+    title = "Cultivation Prospects by Fundraising Portfolio",
+    x = "Portfolio ID",
+    y = "Unique Prospects"
+  ) +
+  theme_minimal(base_size = 12)
+```
+
+
+The fundraising operations analysis examined soft credits, cultivation activity, and fundraising officer portfolios to better understand donor recognition and outreach management. The soft credit dataset contains 4,145 records representing 3,028 unique credited constituents and approximately $1.86 million in recorded credited amounts. Of these constituents, 3,027 successfully match the main constituent database. The analysis also identified 79 exact duplicate rows, which require further validation. Because soft credits may recognize contributions already represented in payment records, these amounts should not be treated as additional cash revenue. Cultivation activity includes 4,000 records representing 2,398 unique prospects across fiscal years 2022–2025. Each year contains 1,000 selected records, with 752 contacted and 248 assigned to the holdout group. This consistent pattern suggests a structured cultivation process. Program adoption also varies across fiscal years, although these changes cannot be interpreted as evidence of fundraising effectiveness without corresponding outcome information. The officer portfolio dataset contains eight portfolios with a combined recorded capacity of 1,000. Each portfolio has a capacity of 125, while the number of distinct cultivation prospects associated with individual portfolios ranges from 289 to 310 across the observed period. Because the operational definition and time basis of capacity are unclear, these figures should not be interpreted as confirmed capacity violations. For PBS Utah's major-donor prediction project, soft credits may provide additional relationship information, while cultivation and portfolio records may help contextualize fundraising outreach and prioritization. However, cultivation identifiers and portfolio capacity definitions require further validation before these records can be reliably integrated into donor-level predictive analysis.
+
+
+## 7.2 Data Integration and Validation
+
+```{r donor data integration}
+
+# Validate primary dataset identifiers
+
+cat("\n--- PRIMARY IDENTIFIER VALIDATION ---\n")
+
+id_validation <- tibble(
+  Dataset = c(
+    "Constituents",
+    "UNITE",
+    "Campaign",
+    "Passport",
+    "Soft Credits"
+  ),
+  Unique_IDs = c(
+    n_distinct(constituents$constituent_id, na.rm = TRUE),
+    n_distinct(unite_payments$donor_id, na.rm = TRUE),
+    n_distinct(campaign_clean$constituent_id, na.rm = TRUE),
+    n_distinct(passport_viewing$constituent_id, na.rm = TRUE),
+    n_distinct(
+      soft_credits$soft_credit_constituent_id,
+      na.rm = TRUE
+    )
+  ),
+  Matched_IDs = c(
+    n_distinct(constituents$constituent_id, na.rm = TRUE),
+    length(intersect(
+      unite_payments$donor_id,
+      constituents$constituent_id
+    )),
+    length(intersect(
+      campaign_clean$constituent_id,
+      constituents$constituent_id
+    )),
+    length(intersect(
+      passport_viewing$constituent_id,
+      constituents$constituent_id
+    )),
+    length(intersect(
+      soft_credits$soft_credit_constituent_id,
+      constituents$constituent_id
+    ))
+  )
+) %>%
+  mutate(
+    Match_Rate = round(Matched_IDs / Unique_IDs * 100, 2)
+  )
+
+print(id_validation)
+
+
+# Aggregate UNITE payment information
+# Reuse eligible payments from Section 5.3
+
+unite_features <- unite_rfm_payments %>%
+  group_by(donor_id) %>%
+  summarise(
+    unite_total_giving = sum(payment_amount),
+    unite_payment_count = n(),
+    unite_average_payment = mean(payment_amount),
+    unite_max_payment = max(payment_amount),
+    unite_first_payment = min(credit_date),
+    unite_last_payment = max(credit_date),
+    unite_active_years = n_distinct(year(credit_date)),
+    .groups = "drop"
+  ) %>%
+  rename(constituent_id = donor_id)
+
+
+# Aggregate campaign participation
+# Each campaign record is treated as an observation
+
+campaign_features <- campaign_clean %>%
+  group_by(constituent_id) %>%
+  summarise(
+    campaign_exposures = n(),
+    unique_campaigns = n_distinct(marketing_code),
+    campaign_responses = sum(
+      responded == TRUE, na.rm = TRUE
+    ),
+    campaign_response_rate = mean(
+      responded == TRUE, na.rm = TRUE
+    ),
+    .groups = "drop"
+  )
+
+
+# Aggregate Passport viewing information
+
+passport_features <- passport_viewing %>%
+  group_by(constituent_id) %>%
+  summarise(
+    total_titles_viewed = sum(titles_viewed),
+    active_viewing_years = n_distinct(fiscal_year),
+    genres_viewed = n_distinct(genre),
+    average_watch_completion = weighted.mean(
+      mean_percent_watched,
+      w = titles_viewed,
+      na.rm = TRUE
+    ),
+    .groups = "drop"
+  )
+
+
+# Aggregate soft credit information
+# Remove exact duplicates in a working copy
+
+soft_credit_features <- soft_credits %>%
+  distinct() %>%
+  group_by(soft_credit_constituent_id) %>%
+  summarise(
+    soft_credit_count = n(),
+    soft_credit_total = sum(credit_amount),
+    .groups = "drop"
+  ) %>%
+  rename(
+    constituent_id = soft_credit_constituent_id
+  )
+
+
+# Construct integrated donor dataset
+
+donor_integrated <- constituents %>%
+  left_join(
+    unite_features,
+    by = "constituent_id",
+    relationship = "one-to-one"
+  ) %>%
+  left_join(
+    campaign_features,
+    by = "constituent_id",
+    relationship = "one-to-one"
+  ) %>%
+  left_join(
+    passport_features,
+    by = "constituent_id",
+    relationship = "one-to-one"
+  ) %>%
+  left_join(
+    soft_credit_features,
+    by = "constituent_id",
+    relationship = "one-to-one"
+  )
+
+
+# Validate integrated dataset
+
+cat("\n--- INTEGRATED DATASET QUALITY ---\n")
+
+integration_quality <- donor_integrated %>%
+  summarise(
+    Total_Records = n(),
+    Unique_Constituents = n_distinct(constituent_id),
+    Duplicate_Constituent_IDs = sum(
+      duplicated(constituent_id)
+    ),
+    With_UNITE_Payments = sum(
+      !is.na(unite_payment_count)
+    ),
+    With_Campaign_Activity = sum(
+      !is.na(campaign_exposures)
+    ),
+    With_Passport_Viewing = sum(
+      !is.na(total_titles_viewed)
+    ),
+    With_Soft_Credits = sum(
+      !is.na(soft_credit_count)
+    )
+  )
+
+print(integration_quality, width = Inf)
+
+stopifnot(
+  nrow(donor_integrated) == nrow(constituents),
+  !anyDuplicated(donor_integrated$constituent_id)
+)
+
+
+# Assess dataset coverage
+
+coverage_summary <- tibble(
+  Data_Source = c(
+    "UNITE Payments",
+    "Campaign Activity",
+    "Passport Viewing",
+    "Soft Credits"
+  ),
+  Constituents = c(
+    sum(!is.na(donor_integrated$unite_payment_count)),
+    sum(!is.na(donor_integrated$campaign_exposures)),
+    sum(!is.na(donor_integrated$total_titles_viewed)),
+    sum(!is.na(donor_integrated$soft_credit_count))
+  )
+) %>%
+  mutate(
+    Coverage_Percent = round(
+      Constituents / nrow(donor_integrated) * 100, 2
+    )
+  )
+
+cat("\n--- DATA SOURCE COVERAGE ---\n")
+print(coverage_summary)
+
+
+# Visualization: integrated data coverage
+
+ggplot(
+  coverage_summary,
+  aes(
+    x = reorder(Data_Source, Coverage_Percent),
+    y = Coverage_Percent
+  )
+) +
+  geom_col(fill = "steelblue", width = 0.7) +
+  geom_text(
+    aes(label = paste0(Coverage_Percent, "%")),
+    hjust = -0.15,
+    size = 3.5
+  ) +
+  coord_flip() +
+  scale_y_continuous(
+    limits = c(0, 100)
+  ) +
+  labs(
+    title = "Coverage of Integrated PBS Utah Data Sources",
+    subtitle = "Percentage of constituents with matching records",
+    x = "Data Source",
+    y = "Constituent Coverage (%)"
+  ) +
+  theme_minimal(base_size = 12)
+
+# Confirm integrated dimensions
+
+cat("\n--- FINAL DATASET DIMENSIONS ---\n")
+print(dim(donor_integrated))
+```
+
+### 7.2.5 Findings and Business Implications
+
+The data integration process combined constituent characteristics with aggregated UNITE payment history, campaign participation, PBS Passport viewing activity, and soft credit information. The resulting analytical dataset contains 196,167 records and 41 variables, preserving one unique record per constituent without introducing duplicate constituent identifiers. Identifier validation demonstrated strong compatibility across the integrated datasets. All 67,530 campaign constituents and 70,515 Passport viewers successfully matched the primary constituent database. UNITE payments matched 71,642 of 71,643 unique donor identifiers, while soft credits matched 3,027 of 3,028 credited constituents. Coverage analysis revealed that 36.52% of constituents have matched UNITE payment records, 35.95% have Passport viewing records, 34.42% have campaign participation records, and 1.54% have soft credit information. These differences indicate that financial and engagement variables are not available for every constituent. The successful integration provides a foundation for exploring relationships between donor demographics, historical giving, campaign responsiveness, and viewing engagement. However, missing information resulting from unmatched activity records must be handled carefully, and the absence of a source record should not automatically be interpreted as zero activity. For PBS Utah's major-donor prediction project, the integrated dataset supports exploratory donor segmentation and feature assessment. Additional validation is needed before predictive modeling, particularly to incorporate historical Team Approach records, clarify soft credit attribution, and ensure that all predictive variables are restricted to information available before the outcome period.
+
+# 8. Major Donor Segmentation and Predictive Feature Exploration
+## 8.1 Major Donor Segmentation
+
+```{r major donor segmentation}
+# Prepare donors with recorded UNITE giving
+
+donor_segmentation <- donor_integrated %>%
+  filter(
+    !is.na(unite_total_giving),
+    unite_total_giving > 0
+  ) %>%
+  mutate(
+    historical_giving = unite_total_giving,
+
+    giving_segment = case_when(
+      historical_giving < 500 ~ "Under $500",
+      historical_giving < 1000 ~ "$500-$999",
+      historical_giving < 2500 ~ "$1,000-$2,499",
+      historical_giving < 5000 ~ "$2,500-$4,999",
+      TRUE ~ "$5,000+"
+    )
+  )
+
+cat("\n--- SEGMENTATION POPULATION ---\n")
+print(
+  donor_segmentation %>%
+    summarise(
+      Donors = n(),
+      Total_Giving = sum(historical_giving),
+      Median_Giving = median(historical_giving),
+      Maximum_Giving = max(historical_giving)
+    )
+)
+
+
+# Compare potential giving thresholds
+
+thresholds <- c(500, 1000, 2500, 5000)
+
+threshold_summary <- map_dfr(
+  thresholds,
+  function(threshold) {
+
+    donor_segmentation %>%
+      summarise(
+        Threshold = threshold,
+
+        Donors = sum(
+          historical_giving >= threshold
+        ),
+
+        Donor_Percentage = round(
+          mean(historical_giving >= threshold) * 100,
+          3
+        ),
+
+        Total_Giving = sum(
+          historical_giving[
+            historical_giving >= threshold
+          ]
+        ),
+
+        Giving_Percentage = round(
+          Total_Giving /
+            sum(historical_giving) * 100,
+          2
+        )
+      )
+  }
+)
+
+cat("\n--- EXPLORATORY GIVING THRESHOLDS ---\n")
+print(threshold_summary, n = Inf)
+
+
+# Donor segments
+
+segment_summary <- donor_segmentation %>%
+  group_by(giving_segment) %>%
+  summarise(
+    Donors = n(),
+    Total_Giving = sum(historical_giving),
+    Average_Giving = mean(historical_giving),
+    Median_Giving = median(historical_giving),
+    .groups = "drop"
+  ) %>%
+  mutate(
+    Donor_Percentage = round(
+      Donors / sum(Donors) * 100, 2
+    ),
+
+    Giving_Percentage = round(
+      Total_Giving / sum(Total_Giving) * 100, 2
+    )
+  ) %>%
+  arrange(desc(Average_Giving))
+
+cat("\n--- HISTORICAL GIVING SEGMENTS ---\n")
+print(segment_summary, n = Inf, width = Inf)
+
+
+# Examine concentration among top donors
+
+giving_concentration <- donor_segmentation %>%
+  arrange(desc(historical_giving)) %>%
+  mutate(
+    donor_rank = row_number()
+  )
+
+total_donors <- nrow(giving_concentration)
+total_giving <- sum(giving_concentration$historical_giving)
+
+concentration_summary <- map_dfr(
+  c(0.01, 0.05, 0.10),
+  function(pct) {
+
+    top_n <- max(1, ceiling(total_donors * pct))
+
+    tibble(
+      Top_Donor_Percentage = pct * 100,
+      Donors_In_Group = top_n,
+      Giving_Share = round(
+        sum(
+          head(giving_concentration$historical_giving,
+               top_n)
+        ) / total_giving * 100,
+        2
+      )
+    )
+  }
+)
+
+cat("\n--- GIVING CONCENTRATION ---\n")
+print(concentration_summary)
+
+
+# 5. High-value donor characteristics
+# $1,000+ is an exploratory comparison threshold
+
+donor_segmentation <- donor_segmentation %>%
+  mutate(
+    high_value_1000 = historical_giving >= 1000
+  )
+
+characteristics_summary <- donor_segmentation %>%
+  group_by(high_value_1000) %>%
+  summarise(
+    Donors = n(),
+
+    Average_Age = round(
+      mean(age, na.rm = TRUE), 2
+    ),
+
+    Median_Age = median(age, na.rm = TRUE),
+
+    Sustainer_Rate = round(
+      mean(sustainer_pbs_utah, na.rm = TRUE) * 100,
+      2
+    ),
+
+    Average_Payments = round(
+      mean(unite_payment_count, na.rm = TRUE),
+      2
+    ),
+
+    Average_Payment_Amount = round(
+      mean(unite_average_payment, na.rm = TRUE),
+      2
+    ),
+
+    .groups = "drop"
+  )
+
+cat("\n--- DONOR CHARACTERISTICS BY GIVING LEVEL ---\n")
+print(characteristics_summary)
+
+
+# Campaign and Passport engagement
+
+engagement_summary <- donor_segmentation %>%
+  group_by(high_value_1000) %>%
+  summarise(
+    Donors = n(),
+
+    With_Campaign_Records = sum(
+      !is.na(campaign_exposures)
+    ),
+
+    Average_Campaign_Responses = round(
+      mean(campaign_responses, na.rm = TRUE),
+      2
+    ),
+
+    With_Passport_Records = sum(
+      !is.na(total_titles_viewed)
+    ),
+
+    Average_Titles_Viewed = round(
+      mean(total_titles_viewed, na.rm = TRUE),
+      2
+    ),
+
+    .groups = "drop"
+  ) %>%
+  mutate(
+    Campaign_Coverage = round(
+      With_Campaign_Records / Donors * 100, 2
+    ),
+
+    Passport_Coverage = round(
+      With_Passport_Records / Donors * 100, 2
+    )
+  )
+
+cat("\n--- ENGAGEMENT BY GIVING LEVEL ---\n")
+print(engagement_summary, width = Inf)
+
+
+# Inspect the largest recorded amounts
+# Do not display constituent IDs in the report
+
+cat("\n--- TOP 10 DONOR AMOUNTS ---\n")
+
+donor_segmentation %>%
+  arrange(desc(historical_giving)) %>%
+  select(
+    historical_giving,
+    unite_payment_count,
+    unite_average_payment,
+    unite_max_payment,
+    constituent_type
+  ) %>%
+  slice_head(n = 10) %>%
+  print(n = 10)
+
+
+# Visualization: threshold comparisons
+
+ggplot(
+  threshold_summary,
+  aes(
+    x = factor(
+      Threshold,
+      levels = thresholds,
+      labels = dollar(thresholds)
+    ),
+    y = Donor_Percentage
+  )
+) +
+  geom_col(fill = "steelblue") +
+  geom_text(
+    aes(label = paste0(Donor_Percentage, "%")),
+    vjust = -0.4
+  ) +
+  scale_y_continuous(
+    expand = expansion(mult = c(0, 0.15))
+  ) +
+  labs(
+    title = "Donors Meeting Exploratory Giving Thresholds",
+    subtitle = "Cumulative eligible UNITE payments, 2020-2026",
+    x = "Historical Cumulative Giving Threshold",
+    y = "Percentage of Donors"
+  ) +
+  theme_minimal(base_size = 12)
+
+
+# Visualization: concentration of giving
+
+ggplot(
+  concentration_summary,
+  aes(
+    x = factor(
+      Top_Donor_Percentage,
+      levels = c(1, 5, 10)
+    ),
+    y = Giving_Share
+  )
+) +
+  geom_col(fill = "steelblue") +
+  geom_text(
+    aes(label = paste0(Giving_Share, "%")),
+    vjust = -0.4
+  ) +
+  scale_y_continuous(
+    expand = expansion(mult = c(0, 0.15))
+  ) +
+  labs(
+    title = "Share of Recorded Giving from Top Donors",
+    subtitle = "Ranked by cumulative UNITE giving",
+    x = "Top Percentage of Donors",
+    y = "Percentage of Total Giving"
+  ) +
+  theme_minimal(base_size = 12)
+```
+The major-donor segmentation analysis examined 71,642 constituents with matched UNITE payment records, representing approximately $19.65 million in cumulative recorded giving. Because PBS Utah has not provided an official major-gift threshold, exploratory cumulative giving thresholds of $500, $1,000, $2,500, and $5,000 were evaluated. The results indicate substantial concentration in historical giving. Approximately 14.51% of donors contributed at least $500 cumulatively, accounting for 55.9% of recorded giving. Only 3.94% contributed at least $1,000, representing 28.9% of giving. Furthermore, the top 10% of donors accounted for 46.5% of total recorded giving, demonstrating an uneven distribution of contributions. Comparisons using the exploratory $1,000 threshold reveal differences in donor characteristics and engagement. Higher-value historical donors had a mean age of 66.8 years, compared with 64.4 years among other donors. Their recorded sustainer rate was also substantially higher (78.2% versus 36.5%), and they exhibited greater payment frequency and average payment amounts. Higher-value donors additionally demonstrated greater recorded engagement. Campaign coverage was 86.9%, compared with 56.4% among donors below the threshold, while Passport viewing coverage was 95.4% versus 80.5%. These findings suggest that historical engagement characteristics may provide useful information for future donor segmentation. An important limitation is the presence of unusually large organizational contributions. The two largest records, approximately $1.47 million and $336,429, belong to constituents classified as organizations. These records account for a substantial portion of cumulative giving and should be evaluated separately if the predictive model is intended to identify individual major-donor prospects. Overall, the analysis supports further investigation of historical giving, sustainer status, campaign engagement, and Passport viewing as potential predictive features. However, the results are descriptive rather than predictive, and the cumulative giving thresholds do not represent official PBS Utah major-donor classifications. A future model should use a clearly defined outcome, distinguish organizational from individual giving, and ensure that predictor variables are available before the outcome period.
+
+## 8.2 Predictive Feature Exploration
+
+```{r predictive feature exploration}
+
+# Prepare individual donor population
+
+feature_data <- donor_integrated %>%
+  filter(
+    constituent_type != "Organization",
+    !is.na(unite_total_giving),
+    unite_total_giving > 0
+  ) %>%
+  mutate(
+    high_value_1000 = unite_total_giving >= 1000,
+
+    has_campaign_data = !is.na(campaign_exposures),
+    has_passport_data = !is.na(total_titles_viewed),
+
+    campaign_exposures_clean = replace_na(
+      campaign_exposures, 0
+    ),
+
+    campaign_responses_clean = replace_na(
+      campaign_responses, 0
+    ),
+
+    titles_viewed_clean = replace_na(
+      total_titles_viewed, 0
+    ),
+
+    sustainer_numeric = as.numeric(sustainer_pbs_utah)
+  )
+
+cat("\n--- FEATURE EXPLORATION POPULATION ---\n")
+
+print(
+  feature_data %>%
+    summarise(
+      Total_Donors = n(),
+      Higher_Value_Donors = sum(high_value_1000),
+      Other_Donors = sum(!high_value_1000),
+      Higher_Value_Percentage = round(
+        mean(high_value_1000) * 100, 2
+      )
+    )
+)
+
+
+# Compare donor characteristics
+
+feature_comparison <- feature_data %>%
+  group_by(high_value_1000) %>%
+  summarise(
+    Donors = n(),
+
+    Mean_Age = round(mean(age, na.rm = TRUE), 2),
+
+    Median_Age = median(age, na.rm = TRUE),
+
+    Sustainer_Rate = round(
+      mean(sustainer_numeric, na.rm = TRUE) * 100, 2
+    ),
+
+    Campaign_Coverage = round(
+      mean(has_campaign_data) * 100, 2
+    ),
+
+    Passport_Coverage = round(
+      mean(has_passport_data) * 100, 2
+    ),
+
+    Mean_Campaign_Responses = round(
+      mean(campaign_responses_clean), 2
+    ),
+
+    Mean_Titles_Viewed = round(
+      mean(titles_viewed_clean), 2
+    ),
+
+    .groups = "drop"
+  )
+
+cat("\n--- FEATURE COMPARISON ---\n")
+print(feature_comparison, width = Inf)
+
+
+# Historical giving by constituent type
+
+giving_by_constituent_type <- feature_data %>%
+  group_by(constituent_type) %>%
+  summarise(
+    Donors = n(),
+    Higher_Value_Donors = sum(high_value_1000),
+
+    Higher_Value_Rate = round(
+      mean(high_value_1000) * 100, 2
+    ),
+
+    Median_Giving = median(unite_total_giving),
+
+    .groups = "drop"
+  ) %>%
+  arrange(desc(Donors))
+
+cat("\n--- GIVING BY CONSTITUENT TYPE ---\n")
+print(giving_by_constituent_type, n = Inf)
+
+
+# Giving by age group
+
+giving_by_age <- feature_data %>%
+  group_by(age_group) %>%
+  summarise(
+    Donors = n(),
+    Higher_Value_Donors = sum(high_value_1000),
+
+    Higher_Value_Rate = round(
+      mean(high_value_1000) * 100, 2
+    ),
+
+    .groups = "drop"
+  ) %>%
+  arrange(age_group)
+
+cat("\n--- GIVING BY AGE GROUP ---\n")
+print(giving_by_age, n = Inf)
+
+
+# Explore correlations among candidate variables
+# Descriptive associations only
+
+correlation_data <- feature_data %>%
+  transmute(
+    age = age,
+    sustainer = sustainer_numeric,
+    campaign_exposures = campaign_exposures_clean,
+    campaign_responses = campaign_responses_clean,
+    passport_titles = titles_viewed_clean,
+    passport_years = replace_na(
+      active_viewing_years, 0
+    )
+  )
+
+correlation_matrix <- cor(
+  correlation_data,
+  use = "pairwise.complete.obs",
+  method = "spearman"
+)
+
+cat("\n--- SPEARMAN CORRELATION MATRIX ---\n")
+print(round(correlation_matrix, 3))
+
+
+# Assess missing values in candidate features
+
+feature_missing <- feature_data %>%
+  select(
+    age,
+    gender,
+    constituent_type,
+    annual_giving_group,
+    sustainer_pbs_utah,
+    campaign_exposures,
+    campaign_responses,
+    total_titles_viewed,
+    average_watch_completion,
+    soft_credit_count
+  ) %>%
+  summarise(
+    across(
+      everything(),
+      ~ round(mean(is.na(.x)) * 100, 2)
+    )
+  ) %>%
+  pivot_longer(
+    everything(),
+    names_to = "Feature",
+    values_to = "Missing_Percentage"
+  ) %>%
+  arrange(desc(Missing_Percentage))
+
+cat("\n--- CANDIDATE FEATURE MISSINGNESS ---\n")
+print(feature_missing, n = Inf)
+
+
+# Visualization: high-value rate by age group
+
+ggplot(
+  giving_by_age %>%
+    filter(!is.na(age_group)),
+  aes(
+    x = age_group,
+    y = Higher_Value_Rate
+  )
+) +
+  geom_col(
+    fill = "steelblue",
+    width = 0.7
+  ) +
+  geom_text(
+    aes(label = paste0(Higher_Value_Rate, "%")),
+    vjust = -0.4,
+    size = 3.5
+  ) +
+  scale_y_continuous(
+    expand = expansion(mult = c(0, 0.15))
+  ) +
+  labs(
+    title = "Historical Higher-Value Giving Rate by Age Group",
+    subtitle = "Exploratory threshold: $1,000 cumulative UNITE giving",
+    x = "Age Group",
+    y = "Percentage of Donors Meeting Threshold"
+  ) +
+  theme_minimal(base_size = 12)
+
+
+# Visualization: high-value rate by constituent type
+
+giving_by_constituent_type %>%
+  filter(Donors >= 100) %>%
+  ggplot(
+    aes(
+      x = reorder(constituent_type, Higher_Value_Rate),
+      y = Higher_Value_Rate
+    )
+  ) +
+  geom_col(fill = "steelblue") +
+  geom_text(
+    aes(label = paste0(Higher_Value_Rate, "%")),
+    hjust = -0.15,
+    size = 3.5
+  ) +
+  coord_flip() +
+  scale_y_continuous(
+    expand = expansion(mult = c(0, 0.15))
+  ) +
+  labs(
+    title = "Historical Higher-Value Giving by Constituent Type",
+    subtitle = "Groups with at least 100 donors",
+    x = "Constituent Type",
+    y = "Percentage Meeting $1,000 Threshold"
+  ) +
+  theme_minimal(base_size = 12)
+
+```
+
+The predictive feature exploration analyzed 71,640 individual constituents with recorded UNITE payment history, excluding organizational donors to reduce the influence of unusually large organizational contributions. Using an exploratory threshold of $1,000 in cumulative giving, 2,821 constituents (3.94%) were classified as higher-value historical donors. The analysis identified notable differences in constituent characteristics and engagement. Higher-value donors had an average age of 66.8 years, compared with 64.4 years among other donors. Their sustainer rate was substantially higher at 78.2%, compared with 36.5%. They also had greater recorded campaign coverage (86.8% versus 56.4%) and Passport viewing coverage (95.4% versus 80.5%). Average campaign responses and titles viewed were similarly higher among the historical higher-value group. Age-based analysis revealed a modest increase in the proportion of donors meeting the $1,000 threshold, from 2.90% among individuals under 35 to 4.56% among those aged 85 and older. Constituent classification also showed differences, with Friends having the highest higher-value giving rate (5.81%) among the larger constituent groups, compared with 3.12% for Donors. Correlation analysis identified substantial relationships between Passport titles viewed and active viewing years (Spearman's ρ = 0.838), as well as between campaign exposures and responses (ρ = 0.639). These findings indicate potential redundancy among engagement-related features that should be considered during model development. Feature completeness varied considerably. Core demographic and membership variables were complete among the analyzed donors, while soft credits, campaign engagement, and Passport viewing variables had substantial missing coverage. Overall, historical giving patterns appear associated with sustainer status, constituent classification, campaign engagement, and Passport viewing activity. These variables are promising candidates for future predictive modeling, but their usefulness for forecasting major giving remains unverified. Further work should define a future major-donor outcome, establish time-based predictor availability, address data leakage, and evaluate model performance using historical validation periods.
+
+# 9. Final EDA Findings and Recommendations
+
+## 9.1 Executive Summary
+
+This exploratory data analysis examined nine datasets provided by PBS Utah, including constituent demographics, historical payment transactions, marketing campaign participation, Passport viewing activity, soft credits, and fundraising operations. The objective was to identify donor characteristics and behaviors that may support future major-donor prediction and improve fundraising prioritization. The analysis identified several potentially useful indicators, including historical giving amounts, donation frequency, sustainer membership, campaign engagement, and Passport viewing activity. It also revealed important data-quality considerations, particularly incomplete major-donor classifications, duplicate campaign records, and differences in data availability across sources. The integration process successfully created an analytical dataset containing 196,167 unique constituent records and 41 variables, providing a foundation for further donor segmentation and predictive modeling.
+Overall, the EDA suggests that combining historical giving behavior with constituent characteristics and engagement information could help PBS Utah develop a more systematic approach to identifying potential major donors. However, additional validation and a clearly defined prediction outcome are necessary before implementing a predictive model.
+
+## 9.2 Key Findings
+### 9.2.1 Constituent Demographics and Characteristics
+
+The constituent dataset contains 196,167 unique records, with an average recorded age of approximately 65.3 years and a median age of 68 years. Approximately 55.4% of constituents are aged 65 or older, indicating that the constituent database has a substantial older population. Geographic analysis revealed that 82.49% of constituents are located in Utah, while 17.51% reside in other states. Friends represent the largest constituent classification (52.74%), followed by Donors (32.89%). These findings provide useful context for demographic segmentation. However, demographic characteristics alone do not establish major-donor potential and should be evaluated alongside actual giving behavior.
+
+### 9.2.2 Historical Donation Behavior
+
+The UNITE payment dataset contains approximately 1.72 million recorded transactions from 2020 through June 2026, while Team Approach contains approximately 1.20 million historical records dating back to 1983. The two systems cover consecutive reporting periods, with Team Approach ending in June 2020 and UNITE beginning in July 2020. A total of 35,617 constituent identifiers appear in both datasets, indicating opportunities to construct longer-term donor histories. The UNITE RFM analysis identified 71,643 unique donors with a median cumulative contribution of $120 and a median payment frequency of 12 transactions. Donor activity varied substantially, with 41.7% of donors making their most recent eligible payment within 90 days of June 30, 2026, while 37.2% had not made an eligible payment for more than two years. These findings suggest that donation recency, frequency, cumulative giving, and donor tenure may be valuable features for donor segmentation and future predictive modeling.
+
+### 9.2.3 Giving Concentration and Higher-Value Donors
+
+Historical giving is unevenly distributed. Among 71,642 constituents with matched UNITE payment records, approximately 14.51% contributed at least $500 cumulatively, accounting for 55.9% of recorded giving. Only 3.94% contributed at least $1,000, representing 28.9% of giving. The top 10% of donors accounted for approximately 46.5% of cumulative recorded contributions. The analysis also identified two unusually large organizational donor records, totaling approximately $1.80 million. These observations substantially influence high-value donor distributions and should be analyzed separately if the intended predictive model focuses on individual major-donor prospects. Because PBS Utah has not provided an official major-gift threshold, the giving categories used in this analysis are exploratory and should not be interpreted as formal major-donor classifications.
+
+### 9.2.4 Sustainer Membership and Giving Behavior
+
+Approximately 13.92% of the constituent database is classified as sustainers. Sustainer membership varies across constituent classifications and annual giving groups. Among individual UNITE donors, 78.2% of constituents with at least $1,000 in cumulative historical giving were classified as sustainers, compared with 36.5% of donors below this threshold. This relationship suggests that sustainer status may help distinguish historical giving segments. However, because sustainer status may be derived from donation activity, its independent predictive value and availability at historical prediction dates must be evaluated before modeling.
+
+### 9.2.5 Marketing Campaign Engagement
+
+Campaign analysis identified differences in recorded response rates across communication methods and constituent types. Mail and Legacy recorded the highest observed response rates, at 2.76% and 2.73%, respectively. Among the five largest constituent classifications, Donors had a response rate of 2.31%, compared with 1.83% among Friends. Higher-value historical donors also had greater campaign engagement coverage. Among individual donors with at least $1,000 in cumulative giving, 86.8% had campaign records, compared with 56.4% of donors below the threshold. These findings indicate that campaign engagement may provide additional information about existing donor relationships. However, observed response rates do not establish fundraising effectiveness or demonstrate that campaign participation causes higher giving.
+
+### 9.2.6 Passport Viewing Engagement
+
+The Passport viewing dataset contains 444,741 records representing 70,515 unique viewers. All viewer identifiers successfully matched the constituent database. Drama was the most frequently viewed content genre, followed by Science and Nature, History, and News and Public Affairs. Recorded viewing activity also increased substantially in fiscal year 2026. Among individual UNITE donors, Passport coverage was 95.4% for the higher-value historical group, compared with 80.5% for other donors. Higher-value donors also recorded greater average viewing activity. These findings suggest that Passport engagement may offer additional information about constituent involvement with PBS Utah. However, further analysis is necessary to determine whether viewing measures improve predictions beyond historical giving information.
+
+### 9.2.7 Data Integration and Quality
+
+The integrated analytical dataset contains 196,167 unique constituent records and 41 variables, with no duplicated constituent identifiers.
+
+Integration coverage varied across the data sources:
+
+- UNITE payments: 36.52% of constituents.
+- Passport viewing: 35.95%.
+- Campaign participation: 34.42%.
+- Soft credits: 1.54%.
+
+Identifier matching was highly successful, with all Passport and campaign constituent identifiers matching the primary constituent database. Only one UNITE donor identifier and one soft-credit constituent identifier remained unmatched. These results support the feasibility of combining donor profiles with financial and engagement information. Nevertheless, additional work is needed to integrate legacy payments safely and clarify the meaning of unmatched activity records.
+
+## 9.3 Business Implications
+
+The EDA provides several insights relevant to PBS Utah's fundraising challenges. First, historical giving behavior appears to be a useful foundation for donor prioritization. Donation recency, frequency, cumulative giving, and giving trends can help describe donor relationships more comprehensively than individual transaction amounts.
+
+Second, sustainer membership and engagement information may offer additional context about donor involvement. Higher-value historical donors exhibit greater recorded campaign and Passport engagement, suggesting that these variables deserve further investigation.
+
+Third, the large Friends constituent category should not automatically be excluded from future prospect identification. Among individual constituents with UNITE payment records, Friends had a higher proportion meeting the exploratory $1,000 cumulative giving threshold than those classified as Donors.
+
+Finally, differences between organizational and individual giving emphasize the importance of defining the intended prospect population before developing a donor ranking system.
+
+Together, these findings support a data-driven approach to investigating major-donor potential, while recognizing that historical associations do not guarantee future giving behavior.
+
+## 9.4 Data Limitations
+
+Several limitations should be addressed before predictive modeling.
+
+Undefined major-donor threshold: PBS Utah has not provided an official financial definition of a major donor. The exploratory thresholds used in this report therefore do not represent formal fundraising classifications.
+
+Incomplete major-donor classification: The existing `major_donor_class_pbs_utah` variable is missing for 99.72% of constituents, limiting its immediate usefulness as a modeling target.
+
+Historical timing and potential data leakage: Several constituent and engagement variables may reflect information collected after the proposed prediction date. Future modeling must use only information available before the outcome period.
+
+Organizational outliers: Two organizational records account for approximately $1.80 million in cumulative UNITE giving among matched constituents. Including these records in individual donor prediction could distort model development.
+
+Incomplete source coverage: Campaign, Passport, and soft-credit data are not available for every constituent. The absence of matching activity records should not automatically be interpreted as confirmed zero activity.
+
+Data definitions and integration: Annual giving group codes, current fundraising classifications, historical payment attribution, and certain operational fields require clarification. Legacy payment records must also be reconciled carefully before combining financial totals.
+
+Observational nature of the analysis: The EDA identifies descriptive patterns and associations but does not establish causal relationships or demonstrate future predictive performance.
+
+## 9.5 Recommendations and Next Steps
+
+Based on the exploratory findings, the following actions are recommended.
+
+1. Establish a formal major-donor definition.
+PBS Utah should clarify whether major-donor status is based on an individual contribution, annual giving, cumulative giving, or another fundraising criterion. A defined time horizon, such as major giving within the following 12 months, would make the prediction objective more actionable.
+
+2. Develop a validated historical donor dataset.
+UNITE and Team Approach payment records should be reconciled to construct reliable donor-level giving histories. This process should verify payment classifications, identifiers, account relationships, and transaction attribution.
+
+3. Separate individual and organizational giving.
+If the intended model focuses on individual major-donor prospects, organizational contributions should be excluded from the individual prediction population or handled through a separate analytical process.
+
+4. Prioritize historical giving and engagement features.
+Candidate features should include donation recency, frequency, cumulative giving, donor tenure, sustainer status, historical campaign engagement, and Passport viewing activity. Their usefulness should be evaluated through predictive modeling rather than inferred solely from descriptive group differences.
+
+5. Prevent data leakage through time-based modeling.
+The modeling dataset should be constructed using a historical prediction date. Features should be calculated from information available before that date, while the outcome should reflect giving during a subsequent period.
+
+6. Evaluate models using fundraising-oriented metrics.
+In addition to precision, recall, F1-score, and ROC-AUC, PBS Utah should consider Precision@K, Recall@K, and Lift@K. These measures can evaluate how well a model identifies promising donors within the number of prospects the Major Gifts team can realistically review.
+
+7. Develop a donor-prioritization dashboard.
+Following model validation, a dashboard could display donor priority scores, historical giving trends, engagement indicators, and relevant segmentation information. Final outreach decisions should remain with PBS Utah's fundraising staff.
+
+8. Validate recommendations through a prospective pilot.
+Before full implementation, PBS Utah should test the model-generated prospect list against its existing prioritization approach. A prospective pilot would help determine whether the model improves prospect identification and outreach efficiency in practice.
+
+## 9.6 Conclusion
+
+The exploratory data analysis demonstrates that PBS Utah's available datasets contain substantial information relevant to understanding constituent behavior and historical fundraising activity. The findings reveal considerable variation in donor giving, recurring support, campaign engagement, and Passport viewing behavior. Historical giving measures, sustainer status, and engagement indicators emerge as promising candidates for further predictive investigation. The successful construction of an integrated donor-level dataset also provides a foundation for subsequent analytical work. However, the analysis does not yet establish which constituents are most likely to become major donors in the future. A reliable predictive solution will require a formal major-donor definition, validated historical payment data, appropriate treatment of organizational contributions, and time-based model evaluation. The recommended next step is to develop and compare predictive models using carefully constructed historical features and a clearly defined future giving outcome. This approach can help PBS Utah move toward a more systematic, evidence-based donor prioritization process while keeping final fundraising decisions with its Major Gifts team.
+
+
+
+## AI disclosure. 
+
+--> I used AI excessibely to improve my code, grammars in sentences, and also many part of this assignment. However, I did not heavily rely on the AI but also attempted myself at first in many parts of this assignment. But, unfortunately I am not that very good at R programming, I gave "how to", "What should I do next", "what to understand from this code", "explain this to me", "what other way of doing it", "why chosing this way", kind of questions to AI and it gave me many reasons, many code chunks, and I added everythign together and complete my assignment. Even before submitting the assignment I gave my whole answers to AI and also the requirements to make sure I am not missing anything. 
+
+We all went through my code and we realized I have done more than everyone else of my group, so we decided to move forward with this EDA. We will also be doing our project based on this analysis file.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
