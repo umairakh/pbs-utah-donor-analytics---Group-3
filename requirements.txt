@@ -1,0 +1,19 @@
+# PBS Utah Donor Analytics — Python dependencies
+# Core data preparation, modeling, evaluation, and FY2027 scoring
+numpy
+pandas
+scikit-learn
+
+# Model tuning (tune_regression_models.py)
+xgboost
+
+# Excel client workbook generation
+openpyxl
+
+# EDA / modeling notebook visualizations
+matplotlib
+seaborn
+
+# Running Jupyter notebooks
+jupyter
+ipykernel
